@@ -9,8 +9,9 @@ This project focuses on distributed traffic control, Redis-backed coordination, 
 Please read:
 
 - [README](README.md)
-- [Benchmark & Validation](docs/benchmark-and-validation.md)
-- [AWS Deployment](docs/aws-deployment.md)
+- [Benchmark & Validation](docs/benchmarks/benchmark-and-validation.md)
+- [AWS Deployment](docs/guides/deployment.md)
+- [Monitoring & OpenTelemetry](docs/guides/monitoring.md)
 - the relevant design documentation under `docs/`
 
 For feature work, check the existing open issues before creating a new one. Prefer contributing to an existing issue so that the scope and acceptance criteria are clear.
