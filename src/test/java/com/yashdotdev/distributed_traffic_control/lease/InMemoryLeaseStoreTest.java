@@ -9,6 +9,7 @@ import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubjectType;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -59,6 +60,80 @@ class InMemoryLeaseStoreTest {
         Optional<QuotaLease> result = leaseStore.find(quotaKey);
         assertTrue(result.isPresent());
         assertSame(secondLease, result.get());
+    }
+
+    @Test
+    void shouldReturnAllStoredLeases() {
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+
+        QuotaKey firstQuotaKey = createQuotaKey();
+        QuotaKey secondQuotaKey = new QuotaKey(
+                "another-policy",
+                new TrafficSubject("user-456", TrafficSubjectType.USER),
+                "/api/payments"
+        );
+
+        QuotaLease firstLease = createLease(firstQuotaKey);
+        QuotaLease secondLease = new QuotaLease(
+                "lease-2",
+                secondQuotaKey,
+                "node-1",
+                20,
+                Instant.parse("2026-08-28T10:00:00Z"),
+                Instant.parse("2026-08-28T10:02:00Z")
+        );
+
+        leaseStore.save(firstLease);
+        leaseStore.save(secondLease);
+
+        Collection<QuotaLease> result = leaseStore.findAll();
+
+        assertEquals(2, result.size());
+        assertTrue(result.contains(firstLease));
+        assertTrue(result.contains(secondLease));
+    }
+
+    @Test
+    void shouldReturnEmptyCollectionWhenNoLeasesExist() {
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+
+        Collection<QuotaLease> result = leaseStore.findAll();
+
+        assertNotNull(result);
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void shouldReturnSnapshotOfStoredLeases() {
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+
+        QuotaKey firstQuotaKey = createQuotaKey();
+        QuotaLease firstLease = createLease(firstQuotaKey);
+
+        leaseStore.save(firstLease);
+
+        Collection<QuotaLease> snapshot = leaseStore.findAll();
+
+        QuotaKey secondQuotaKey = new QuotaKey(
+                "another-policy",
+                new TrafficSubject("user-456", TrafficSubjectType.USER),
+                "/api/payments"
+        );
+
+        QuotaLease secondLease = new QuotaLease(
+                "lease-2",
+                secondQuotaKey,
+                "node-1",
+                20,
+                Instant.parse("2026-08-28T10:00:00Z"),
+                Instant.parse("2026-08-28T10:02:00Z")
+        );
+
+        leaseStore.save(secondLease);
+
+        assertEquals(1, snapshot.size());
+        assertFalse(snapshot.contains(secondLease));
+        assertThrows(UnsupportedOperationException.class, snapshot::clear);
     }
 
     private QuotaKey createQuotaKey() {

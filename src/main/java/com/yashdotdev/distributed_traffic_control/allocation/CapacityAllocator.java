@@ -10,9 +10,8 @@ import java.util.Optional;
 
 public interface CapacityAllocator {
 
-    Optional<QuotaLease> allocate(TrafficPolicy policy,QuotaKey quotaKey);
-    LeaseConsumptionResult tryConsume(QuotaLease lease,Instant currentTime);
+    Optional<QuotaLease> allocate(TrafficPolicy policy, QuotaKey quotaKey);
+    LeaseConsumptionResult tryConsume(QuotaLease lease, Instant currentTime);
 
-
-
+    void releaseAll();
 }

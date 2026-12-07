@@ -393,50 +393,59 @@ public class RedisLeaseCoordinator
      * KEYS[2] = global capacity key
      * KEYS[3] = lease registry key
      */
+
     private static final DefaultRedisScript<Long> RELEASE_LEASE_SCRIPT = new DefaultRedisScript<>("""
-            if redis.call('EXISTS', KEYS[1]) == 0 then
-                return 0
+        if redis.call('EXISTS', KEYS[1]) == 0 then
+            return 0
+        end
+
+        local leaseNodeId = redis.call(
+            'HGET',
+            KEYS[1],
+            'nodeId'
+        )
+
+        if leaseNodeId ~= ARGV[1] then
+            return -1
+        end
+
+        local remainingValue = redis.call(
+            'HGET',
+            KEYS[1],
+            'remainingCapacity'
+        )
+
+        local remaining = 0
+
+        if remainingValue then
+            remaining = tonumber(remainingValue)
+
+            if not remaining then
+                remaining = 0
             end
-            
-            local remainingValue = redis.call(
-                'HGET',
-                KEYS[1],
-                'remainingCapacity'
-            )
-            
-            local remaining = 0
-            
-            if remainingValue then
-                remaining = tonumber(remainingValue)
-            
-                if not remaining then
-                    remaining = 0
-                end
-            end
-            
+        end
+
+        redis.call('DEL', KEYS[1])
+
+        redis.call(
+            'ZREM',
+            KEYS[3],
+            KEYS[1]
+        )
+
+        if remaining > 0
+           and redis.call('EXISTS', KEYS[2]) == 1 then
+
             redis.call(
-                'DEL',
-                KEYS[1]
+                'INCRBY',
+                KEYS[2],
+                remaining
             )
-            
-            redis.call(
-                'ZREM',
-                KEYS[3],
-                KEYS[1]
-            )
-            
-            if remaining > 0
-               and redis.call('EXISTS', KEYS[2]) == 1 then
-            
-                redis.call(
-                    'INCRBY',
-                    KEYS[2],
-                    remaining
-                )
-            end
-            
-            return 1
-            """, Long.class);
+        end
+
+        return 1
+        """, Long.class);
+
 
     private final StringRedisTemplate redisTemplate;
     private final RedisKeyBuilder keyBuilder;
@@ -666,7 +675,8 @@ public class RedisLeaseCoordinator
                 "redis.lease.release",
                 () -> redisTemplate.execute(
                         RELEASE_LEASE_SCRIPT,
-                        List.of(leaseRedisKey, quotaRedisKey, leaseRegistryRedisKey)));
+                        List.of(leaseRedisKey, quotaRedisKey, leaseRegistryRedisKey),
+                        lease.getNodeId()));
 
         return Long.valueOf(1L).equals(result);
     }

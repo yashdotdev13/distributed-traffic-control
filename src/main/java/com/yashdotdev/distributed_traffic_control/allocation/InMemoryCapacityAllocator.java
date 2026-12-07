@@ -10,6 +10,8 @@ import lombok.RequiredArgsConstructor;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 @RequiredArgsConstructor
@@ -21,39 +23,110 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
     private final LeaseStore leaseStore;
     private final Clock clock;
 
+    private final Object lifecycleLock = new Object();
+
+    private boolean shuttingDown;
+
     @Override
     public Optional<QuotaLease> allocate(TrafficPolicy policy, QuotaKey quotaKey) {
-        Instant currentTime = clock.instant();
+        synchronized (lifecycleLock) {
+            if (shuttingDown) {
+                return Optional.empty();
+            }
 
-        Optional<QuotaLease> existingLease = leaseStore.find(quotaKey);
-        if (existingLease.isPresent() && existingLease.get().canConsume(currentTime)) {
-            return existingLease;
+            Instant currentTime = clock.instant();
+
+            Optional<QuotaLease> existingLease = leaseStore.find(quotaKey);
+
+            if (existingLease.isPresent() && existingLease.get().canConsume(currentTime)) {
+                return existingLease;
+            }
+
+            if (existingLease.isPresent()) {
+                QuotaLease staleLease = existingLease.get();
+                leaseStore.remove(quotaKey);
+                leaseCoordinator.releaseLease(staleLease);
+            }
+
+            long allocationCapacity = allocationStrategy.determineCapacity(policy);
+
+            Optional<QuotaLease> newLease = leaseCoordinator.acquireLease(
+                    quotaKey,
+                    allocationProperties.getNodeId(),
+                    allocationCapacity,
+                    allocationProperties.getLeaseDuration()
+            );
+
+            newLease.ifPresent(leaseStore::save);
+
+            return newLease;
         }
-        if (existingLease.isPresent()) {
-            QuotaLease staleLease = existingLease.get();
-            leaseStore.remove(quotaKey);
-            leaseCoordinator.releaseLease(staleLease);
-        }
-        long allocationCapacity = allocationStrategy.determineCapacity(policy);
-        Optional<QuotaLease> newLease = leaseCoordinator.acquireLease(quotaKey, allocationProperties.getNodeId(), allocationCapacity, allocationProperties.getLeaseDuration());
-        newLease.ifPresent(leaseStore::save);
-        return newLease;
     }
 
     @Override
     public LeaseConsumptionResult tryConsume(QuotaLease lease, Instant currentTime) {
-        LeaseConsumptionResult result = leaseCoordinator.tryConsume(lease, allocationProperties.getNodeId(), currentTime);
+        synchronized (lifecycleLock) {
+            if (shuttingDown) {
+                throw new IllegalStateException("Allocator is shutting down");
+            }
 
-        if (!result.isConsumed()) {
-            leaseStore.remove(lease.getQuotaKey());
-            leaseCoordinator.releaseLease(lease);
+            LeaseConsumptionResult result = leaseCoordinator.tryConsume(
+                    lease,
+                    allocationProperties.getNodeId(),
+                    currentTime
+            );
+
+            if (!result.isConsumed()) {
+                leaseStore.remove(lease.getQuotaKey());
+                leaseCoordinator.releaseLease(lease);
+                return result;
+            }
+
+            if (result.getRemainingCapacity() == 0) {
+                leaseStore.remove(lease.getQuotaKey());
+                leaseCoordinator.releaseLease(lease);
+            }
             return result;
         }
+    }
 
-        if (result.getRemainingCapacity() == 0) {
-            leaseStore.remove(lease.getQuotaKey());
-            leaseCoordinator.releaseLease(lease);
+    @Override
+    public void releaseAll() {
+        synchronized (lifecycleLock) {
+            if (shuttingDown) {
+                return;
+            }
+
+            shuttingDown = true;
+
+            List<RuntimeException> failures = new ArrayList<>();
+
+            for (QuotaLease lease : leaseStore.findAll()) {
+                if (!allocationProperties.getNodeId().equals(lease.getNodeId())) {
+                    continue;
+                }
+
+                try {
+                    boolean released = leaseCoordinator.releaseLease(lease);
+
+                    if (released) {
+                        leaseStore.remove(lease.getQuotaKey());
+                    }
+                }
+                catch (RuntimeException exception) {
+                    failures.add(exception);
+                }
+            }
+
+            if (!failures.isEmpty()) {
+                IllegalStateException shutdownException = new IllegalStateException(
+                        "Failed to release " + failures.size() + " lease(s) during shutdown"
+                );
+
+                failures.forEach(shutdownException::addSuppressed);
+
+                throw shutdownException;
+            }
         }
-        return result;
     }
 }

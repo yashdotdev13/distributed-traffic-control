@@ -75,6 +75,11 @@ class TrafficDecisionEngineTest {
                 return new LeaseConsumptionResult(
                         false, lease.getRemainingCapacity());
             }
+
+            @Override
+            public void releaseAll() {
+                // No-op for testing.
+            }
         };
 
         TrafficDecisionEngine engine = new TrafficDecisionEngine(
@@ -276,6 +281,11 @@ class TrafficDecisionEngineTest {
             public LeaseConsumptionResult tryConsume(QuotaLease lease, Instant currentTime) {
                 return new LeaseConsumptionResult(false, lease.getRemainingCapacity());
             }
+
+            @Override
+            public void releaseAll() {
+                // No-op for testing.
+            }
         };
 
         return new TrafficDecisionEngine(
@@ -306,6 +316,11 @@ class TrafficDecisionEngineTest {
             @Override
             public LeaseConsumptionResult tryConsume(QuotaLease quotaLease, Instant currentTime) {
                 return new LeaseConsumptionResult(false, quotaLease.getRemainingCapacity());
+            }
+
+            @Override
+            public void releaseAll() {
+                // No-op for testing.
             }
         };
 
@@ -351,6 +366,11 @@ class TrafficDecisionEngineTest {
                     QuotaLease lease, Instant currentTime) {
                 return new LeaseConsumptionResult(
                         false, lease.getRemainingCapacity());
+            }
+
+            @Override
+            public void releaseAll() {
+                // No-op for testing.
             }
         };
 
