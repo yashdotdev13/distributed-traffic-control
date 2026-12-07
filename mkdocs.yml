@@ -1,0 +1,105 @@
+site_name: Distributed Traffic Control
+site_description: A distributed traffic-control system built with Spring Boot, Redis leases, and distributed coordination.
+site_author: Yash Chauhan
+
+repo_name: yashdotdev13/distributed-traffic-control
+repo_url: https://github.com/yashdotdev13/distributed-traffic-control
+
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  language: en
+
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+
+    - scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - tables
+  - footnotes
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+
+plugins:
+  - search
+
+nav:
+  - Home: index.md
+
+  - Getting Started:
+      - Installation: getting-started/installation.md
+      - Quick Start: getting-started/quick-start.md
+      - Configuration: getting-started/configuration.md
+
+  - Architecture:
+      - Overview: architecture/overview.md
+      - Components: architecture/components.md
+      - Distributed Coordination: architecture/distributed-coordination.md
+      - Lease Lifecycle: architecture/lease-lifecycle.md
+      - Failure Handling: architecture/failure-handling.md
+
+  - Project Design:
+      - Phase 1 - Product Requirements:
+          - Problem Statement: phase-1-product-requirements/01-problem-statement.md
+          - Product Scope: phase-1-product-requirements/02-product-scope.md
+          - Functional Requirements: phase-1-product-requirements/03-functional-requirements.md
+          - Non-Functional Requirements: phase-1-product-requirements/04-non-functional-requirements.md
+          - User Stories: phase-1-product-requirements/05-user-stories.md
+          - Rate Limit Policy Model: phase-1-product-requirements/06-rate-limit-policy-model.md
+          - API Requirements: phase-1-product-requirements/07-api-requirements.md
+          - Capacity Estimation: phase-1-product-requirements/08-capacity-estimation.md
+
+      - Phase 2 - System Design:
+          - System Architecture: phase-2-system-design/01-system-architecture.md
+          - Distributed Design: phase-2-system-design/02-distributed-design.md
+
+  - Guides:
+      - Local Development: guides/local-development.md
+      - Deployment: guides/deployment.md
+      - Monitoring: guides/monitoring.md
+      - Troubleshooting: guides/troubleshooting.md
+
+  - Operations:
+      - Redis Operations: operations/redis-operations.md
+      - Graceful Shutdown: operations/graceful-shutdown.md
+      - Production Checklist: operations/production-checklist.md
+
+  - Benchmarks:
+      - Benchmark & Validation: benchmarks/benchmark-and-validation.md
+
+  - Contributing: contributing.md
+
+  - Reference:
+      - API Reference: reference/api.md
+      - Configuration Reference: reference/configuration-reference.md
