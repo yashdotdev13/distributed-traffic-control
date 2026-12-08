@@ -97,34 +97,35 @@ public class InMemoryLeaseCoordinator implements LeaseCoordinator {
         }
     }
 
+
     @Override
     public boolean releaseLease(QuotaLease lease) {
         if (lease == null) {
             throw new IllegalArgumentException("lease must not be null");
         }
 
-        synchronized (activeLeases) {
+        synchronized (availableCapacityByQuota) {
             QuotaLease activeLease = activeLeases.remove(lease.getLeaseId());
+
             if (activeLease == null) {
                 return false;
             }
 
-            Instant currentTime = clock.instant();
-            if (activeLease.isExpired(currentTime)) {
-                return false;
-            }
-
             long remainingCapacity = activeLease.getRemainingCapacity();
+
             if (remainingCapacity > 0) {
                 QuotaKey quotaKey = activeLease.getQuotaKey();
-
-                String key = buildGlobalKey(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()));
+                String key = buildGlobalKey(
+                        new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources())
+                );
 
                 availableCapacityByQuota.merge(key, remainingCapacity, Long::sum);
             }
+
             return true;
         }
     }
+
 
     private void reclaimExpiredLeases() {
 

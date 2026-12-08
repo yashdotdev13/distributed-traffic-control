@@ -112,6 +112,12 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
                     if (released) {
                         leaseStore.remove(lease.getQuotaKey());
                     }
+                    else {
+                        failures.add(new IllegalStateException(
+                                "Lease " + lease.getLeaseId()
+                                        + " could not be released during shutdown"
+                        ));
+                    }
                 }
                 catch (RuntimeException exception) {
                     failures.add(exception);

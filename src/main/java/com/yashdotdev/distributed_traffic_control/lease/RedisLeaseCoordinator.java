@@ -1,4 +1,4 @@
-﻿package com.yashdotdev.distributed_traffic_control.lease;
+package com.yashdotdev.distributed_traffic_control.lease;
 
 import com.yashdotdev.distributed_traffic_control.config.RedisKeyBuilder;
 import com.yashdotdev.distributed_traffic_control.quota.QuotaKey;

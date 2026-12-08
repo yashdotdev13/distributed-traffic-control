@@ -514,6 +514,32 @@ class InMemoryLeaseCoordinatorTest {
         assertEquals(globalCapacity / requestedCapacityPerNode, successfulLeases);
     }
 
+    @Test
+    void shouldReclaimUnusedCapacityWhenExpiredLeaseIsReleased() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-08-28T10:00:00Z"));
+        InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
+        QuotaKey quotaKey = createQuotaKey();
+
+        leaseCoordinator.registerCapacity(
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()),
+                100
+        );
+
+        QuotaLease lease = leaseCoordinator.acquireLease(
+                quotaKey, "node-1", 60, Duration.ofSeconds(30)
+        ).orElseThrow();
+
+        clock.advanceSeconds(31);
+
+        assertTrue(leaseCoordinator.releaseLease(lease));
+        assertFalse(leaseCoordinator.releaseLease(lease));
+
+        QuotaLease replacement = leaseCoordinator.acquireLease(
+                quotaKey, "node-2", 99, Duration.ofSeconds(30)
+        ).orElseThrow();
+
+        assertEquals(99, replacement.getAllocatedCapacity());
+    }
 
     private QuotaKey createQuotaKey() {
         return new QuotaKey("test-policy", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders");
