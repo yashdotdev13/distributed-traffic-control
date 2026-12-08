@@ -525,6 +525,114 @@ class InMemoryCapacityAllocatorTest {
         assertEquals(2, releaseAttempts.get());
     }
 
+    @Test
+    void shouldTreatFalseReleaseResultAsFailureAndContinueCleanup() {
+        Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
+
+        InMemoryLeaseCoordinator delegate = new InMemoryLeaseCoordinator(clock);
+
+        AllocationProperties properties = new AllocationProperties();
+        properties.setNodeId("node-1");
+        properties.setLeaseDuration(Duration.ofSeconds(60));
+
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+
+        QuotaKey firstKey = createQuotaKey();
+        QuotaKey secondKey = new QuotaKey(
+                "test-policy",
+                new TrafficSubject("user-456", TrafficSubjectType.USER),
+                "/api/payments"
+        );
+
+        delegate.registerCapacity(
+                new GlobalCapacityKey(firstKey.getPolicyId(), firstKey.getResources()),
+                100
+        );
+        delegate.registerCapacity(
+                new GlobalCapacityKey(secondKey.getPolicyId(), secondKey.getResources()),
+                100
+        );
+
+        QuotaLease firstLease = delegate.acquireLease(
+                firstKey, "node-1", 20, Duration.ofSeconds(60)
+        ).orElseThrow();
+
+        QuotaLease secondLease = delegate.acquireLease(
+                secondKey, "node-1", 20, Duration.ofSeconds(60)
+        ).orElseThrow();
+
+        leaseStore.save(firstLease);
+        leaseStore.save(secondLease);
+
+        AtomicInteger releaseAttempts = new AtomicInteger();
+
+        LeaseCoordinator coordinator = new LeaseCoordinator() {
+            @Override
+            public void registerCapacity(GlobalCapacityKey key, long capacity) {
+                delegate.registerCapacity(key, capacity);
+            }
+
+            @Override
+            public boolean removeCapacity(GlobalCapacityKey key) {
+                return delegate.removeCapacity(key);
+            }
+
+            @Override
+            public Optional<QuotaLease> acquireLease(
+                    QuotaKey key, String nodeId, long capacity, Duration duration) {
+                return delegate.acquireLease(key, nodeId, capacity, duration);
+            }
+
+            @Override
+            public LeaseConsumptionResult tryConsume(
+                    QuotaLease lease, String nodeId, Instant time) {
+                return delegate.tryConsume(lease, nodeId, time);
+            }
+
+            @Override
+            public boolean renewLease(
+                    QuotaLease lease, String nodeId, Duration extension) {
+                return delegate.renewLease(lease, nodeId, extension);
+            }
+
+            @Override
+            public boolean releaseLease(QuotaLease lease) {
+                releaseAttempts.incrementAndGet();
+
+                if (lease.getLeaseId().equals(firstLease.getLeaseId())) {
+                    return false;
+                }
+
+                return delegate.releaseLease(lease);
+            }
+        };
+
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
+                coordinator,
+                new FixedAllocationStrategy(),
+                properties,
+                leaseStore,
+                clock
+        );
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                allocator::releaseAll
+        );
+
+        assertEquals(1, exception.getSuppressed().length);
+        assertTrue(
+                exception.getSuppressed()[0].getMessage().contains(firstLease.getLeaseId())
+        );
+        assertEquals(2, releaseAttempts.get());
+
+        // Failed release remains tracked.
+        assertTrue(leaseStore.find(firstKey).isPresent());
+
+        // Successful release is removed.
+        assertTrue(leaseStore.find(secondKey).isEmpty());
+    }
+
 
     private QuotaKey createQuotaKey() {
         return new QuotaKey("test-policy", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders");
