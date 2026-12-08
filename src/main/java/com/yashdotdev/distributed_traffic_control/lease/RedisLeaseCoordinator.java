@@ -19,9 +19,6 @@ public class RedisLeaseCoordinator
 
     private static final String DEFAULT_NAMESPACE = "traffic-control";
 
-    private static final String TOKEN_BUCKET_KEY_PREFIX =
-            "traffic-control:token-bucket:";
-
     private static final DefaultRedisScript<Long> TOKEN_BUCKET_SCRIPT =
             new DefaultRedisScript<>("""
                     local capacity = tonumber(ARGV[1])
@@ -714,7 +711,7 @@ public class RedisLeaseCoordinator
         if (currentTime == null) {
             throw new IllegalArgumentException("currentTime must not be null");
         }
-        String key = TOKEN_BUCKET_KEY_PREFIX + capacityKey.policyId() + ":" + capacityKey.resource();
+        String key = buildTokenBucketRedisKey(capacityKey);
         Long result = observe("redis.token-bucket.consume",
                 () -> redisTemplate.execute(TOKEN_BUCKET_SCRIPT, List.of(key),
                         String.valueOf(capacity), String.valueOf(refillRate)));
@@ -723,8 +720,7 @@ public class RedisLeaseCoordinator
     }
 
     private String buildTokenBucketRedisKey(GlobalCapacityKey capacityKey) {
-        return TOKEN_BUCKET_KEY_PREFIX
-                + capacityKey.policyId() + ":" + capacityKey.resource();
+        return keyBuilder.tokenBucketKey(capacityKey);
     }
 
     private void validateQuotaKey(QuotaKey quotaKey) {

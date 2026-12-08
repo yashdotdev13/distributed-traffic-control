@@ -637,6 +637,48 @@ class RedisLeaseCoordinatorIntegrationTest {
         assertEquals((double) expectedExpiry.toEpochMilli(), registryScore);
     }
 
+    @Test
+    void shouldUseConfiguredNamespaceForTokenBucket() {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+
+        RedisKeyBuilder keyBuilder = new RedisKeyBuilder("integration-test");
+
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(redisTemplate, keyBuilder);
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(
+                        "namespace-token-bucket-policy",
+                        "/api/namespace-test"
+                );
+
+        String expectedKey = keyBuilder.tokenBucketKey(capacityKey);
+        String defaultNamespaceKey =
+                new RedisKeyBuilder("traffic-control").tokenBucketKey(capacityKey);
+
+        // Consume one token using the custom namespace.
+        assertTrue(
+                coordinator.tryConsume(capacityKey, 5, 1, Instant.now()) >= 0
+        );
+
+        // The token bucket must exist only in the configured namespace.
+        assertTrue(Boolean.TRUE.equals(redisTemplate.hasKey(expectedKey)));
+
+        assertFalse(Boolean.TRUE.equals(redisTemplate.hasKey(defaultNamespaceKey)));
+
+        // Exhaust the remaining tokens in the same bucket.
+        for (int i = 0; i < 4; i++) {
+            assertTrue(
+                    coordinator.tryConsume(capacityKey, 5, 1, Instant.now()) >= 0
+            );
+        }
+
+        assertEquals(
+                -1L,
+                coordinator.tryConsume(capacityKey, 5, 1, Instant.now())
+        );
+    }
+
     @BeforeEach
     void cleanRedis() {
         StringRedisTemplate redisTemplate = createRedisTemplate();
