@@ -1,5 +1,6 @@
 package com.yashdotdev.distributed_traffic_control.policy;
 
+import com.yashdotdev.distributed_traffic_control.config.RedisKeyBuilder;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficRequest;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubject;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -11,7 +12,6 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,24 +19,22 @@ import java.util.Set;
 
 public class RedisPolicyStore implements PolicyStore, PolicyProvider {
 
-    private static final String RESOURCE_PREFIX =
-            "traffic-control:policies:resource:";
-
-    private static final String SUBJECT_PREFIX =
-            "traffic-control:policies:subject:";
-
-    private static final String DEFAULT_POLICY_KEY =
-            "traffic-control:policies:default";
-
-    private static final String RESOURCE_INDEX_KEY =
-            "traffic-control:policies:resources";
-
     private final StringRedisTemplate redisTemplate;
 
-    public RedisPolicyStore(StringRedisTemplate redisTemplate) {
+    private final RedisKeyBuilder redisKeyBuilder;
+
+    public RedisPolicyStore(
+            StringRedisTemplate redisTemplate,
+            RedisKeyBuilder redisKeyBuilder) {
+
         this.redisTemplate = Objects.requireNonNull(
                 redisTemplate,
                 "redisTemplate must not be null"
+        );
+
+        this.redisKeyBuilder = Objects.requireNonNull(
+                redisKeyBuilder,
+                "redisKeyBuilder must not be null"
         );
     }
 
@@ -45,8 +43,15 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         validateResource(resource);
         Objects.requireNonNull(policy, "policy must not be null");
 
-        redisTemplate.opsForValue().set(resourceKey(resource), serialize(policy));
-        redisTemplate.opsForSet().add(RESOURCE_INDEX_KEY, resource);
+        redisTemplate.opsForValue().set(
+                resourceKey(resource),
+                serialize(policy)
+        );
+
+        redisTemplate.opsForSet().add(
+                redisKeyBuilder.resourceIndexKey(),
+                resource
+        );
     }
 
     @Override
@@ -57,8 +62,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
 
     @Override
     public List<PolicyRegistration> findAllPolicies() {
-        Set<String> resources =
-                redisTemplate.opsForSet().members(RESOURCE_INDEX_KEY);
+        Set<String> resources = redisTemplate.opsForSet()
+                .members(redisKeyBuilder.resourceIndexKey());
 
         if (resources == null || resources.isEmpty()) {
             return List.of();
@@ -76,7 +81,11 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         validateResource(resource);
 
         redisTemplate.delete(resourceKey(resource));
-        redisTemplate.opsForSet().remove(RESOURCE_INDEX_KEY, resource);
+
+        redisTemplate.opsForSet().remove(
+                redisKeyBuilder.resourceIndexKey(),
+                resource
+        );
     }
 
     @Override
@@ -84,7 +93,7 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         Objects.requireNonNull(policy, "policy must not be null");
 
         redisTemplate.opsForValue().set(
-                DEFAULT_POLICY_KEY,
+                redisKeyBuilder.defaultPolicyKey(),
                 serialize(policy)
         );
     }
@@ -97,14 +106,14 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         Objects.requireNonNull(policy, "policy must not be null");
 
         redisTemplate.opsForValue().setIfAbsent(
-                DEFAULT_POLICY_KEY,
+                redisKeyBuilder.defaultPolicyKey(),
                 serialize(policy)
         );
     }
 
     @Override
     public Optional<TrafficPolicy> findDefaultPolicy() {
-        return readPolicy(DEFAULT_POLICY_KEY);
+        return readPolicy(redisKeyBuilder.defaultPolicyKey());
     }
 
     public void registerPolicy(
@@ -169,22 +178,11 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
     }
 
     private String resourceKey(String resource) {
-        return RESOURCE_PREFIX + encode(resource);
+        return redisKeyBuilder.resourcePolicyKey(resource);
     }
 
     private String subjectKey(TrafficSubject subject, String resource) {
-        return SUBJECT_PREFIX
-                + encode(subject.getType().name())
-                + ":"
-                + encode(subject.getSubjectId())
-                + ":"
-                + encode(resource);
-    }
-
-    private String encode(String value) {
-        return Base64.getUrlEncoder()
-                .withoutPadding()
-                .encodeToString(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return redisKeyBuilder.subjectPolicyKey(subject, resource);
     }
 
     private String serialize(TrafficPolicy policy) {
@@ -212,7 +210,9 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 out.writeInt(createdAt.getNano());
             }
 
-            return Base64.getEncoder().encodeToString(bytes.toByteArray());
+            return java.util.Base64.getEncoder()
+                    .encodeToString(bytes.toByteArray());
+
         } catch (IOException exception) {
             throw new IllegalStateException(
                     "Could not serialize traffic policy",
@@ -223,17 +223,20 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
 
     private TrafficPolicy deserialize(String value) {
         try {
-            byte[] bytes = Base64.getDecoder().decode(value);
+            byte[] bytes = java.util.Base64.getDecoder().decode(value);
 
             try (DataInputStream in =
                          new DataInputStream(new ByteArrayInputStream(bytes))) {
 
                 String policyId = in.readUTF();
                 String name = in.readUTF();
+
                 TrafficPolicyType type =
                         TrafficPolicyType.valueOf(in.readUTF());
+
                 PolicyStatus status =
                         PolicyStatus.valueOf(in.readUTF());
+
                 long capacity = in.readLong();
                 long refillRate = in.readLong();
 
@@ -268,6 +271,7 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                         createdAt
                 );
             }
+
         } catch (IOException | IllegalArgumentException exception) {
             throw new IllegalStateException(
                     "Could not deserialize stored traffic policy",

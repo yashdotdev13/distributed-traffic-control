@@ -46,9 +46,14 @@ public class TrafficControlConfiguration {
     @Bean
     public RedisPolicyStore policyStore(
             StringRedisTemplate redisTemplate,
-            TrafficPolicy defaultTrafficPolicy) {
+            TrafficPolicy defaultTrafficPolicy,
+            RedisKeyBuilder redisKeyBuilder) {
 
-        RedisPolicyStore policyStore = new RedisPolicyStore(redisTemplate);
+        RedisPolicyStore policyStore = new RedisPolicyStore(
+                redisTemplate,
+                redisKeyBuilder
+        );
+
         policyStore.initializeDefaultPolicy(defaultTrafficPolicy);
 
         return policyStore;
