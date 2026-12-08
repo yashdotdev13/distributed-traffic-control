@@ -16,6 +16,8 @@ public class InMemoryLeaseCoordinator implements LeaseCoordinator {
 
     private final Map<String, QuotaLease> activeLeases = new ConcurrentHashMap<>();
 
+    private final Object lifecycleLock = new Object();
+
     private final Clock clock;
 
     public InMemoryLeaseCoordinator() {
@@ -34,7 +36,9 @@ public class InMemoryLeaseCoordinator implements LeaseCoordinator {
         if (capacity <= 0) {
             throw new IllegalArgumentException("capacity must be greater than zero");
         }
-        availableCapacityByQuota.putIfAbsent(buildGlobalKey(capacityKey), capacity);
+        synchronized (lifecycleLock) {
+            availableCapacityByQuota.putIfAbsent(buildGlobalKey(capacityKey), capacity);
+        }
     }
 
     @Override
@@ -42,7 +46,9 @@ public class InMemoryLeaseCoordinator implements LeaseCoordinator {
         if (capacityKey == null) {
             throw new IllegalArgumentException("capacityKey must not be null");
         }
-        return availableCapacityByQuota.remove(buildGlobalKey(capacityKey)) != null;
+        synchronized (lifecycleLock) {
+            return availableCapacityByQuota.remove(buildGlobalKey(capacityKey)) != null;
+        }
     }
 
     @Override
@@ -52,7 +58,7 @@ public class InMemoryLeaseCoordinator implements LeaseCoordinator {
         GlobalCapacityKey capacityKey = new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
 
         String key = buildGlobalKey(capacityKey);
-        synchronized (availableCapacityByQuota) {
+        synchronized (lifecycleLock) {
             reclaimExpiredLeases();
             Long availableCapacity = availableCapacityByQuota.get(key);
 
@@ -78,7 +84,7 @@ public class InMemoryLeaseCoordinator implements LeaseCoordinator {
         if (currentTime == null) {
             throw new IllegalArgumentException("currentTime must not be null");
         }
-        synchronized (activeLeases) {
+        synchronized (lifecycleLock) {
             QuotaLease activeLease = activeLeases.get(lease.getLeaseId());
             if (activeLease == null) {
                 return new LeaseConsumptionResult(false, 0);
@@ -104,7 +110,7 @@ public class InMemoryLeaseCoordinator implements LeaseCoordinator {
             throw new IllegalArgumentException("lease must not be null");
         }
 
-        synchronized (availableCapacityByQuota) {
+        synchronized (lifecycleLock) {
             QuotaLease activeLease = activeLeases.remove(lease.getLeaseId());
 
             if (activeLease == null) {
@@ -158,7 +164,7 @@ public class InMemoryLeaseCoordinator implements LeaseCoordinator {
         if (extension == null || extension.isZero() || extension.isNegative()) {
             throw new IllegalArgumentException("extension must be greater than zero");
         }
-        synchronized (activeLeases) {
+        synchronized (lifecycleLock) {
 
             QuotaLease activeLease = activeLeases.get(lease.getLeaseId());
 
