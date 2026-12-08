@@ -112,16 +112,21 @@ class RedisLeaseCoordinatorIntegrationTest {
     void shouldRenewLeaseForOwner() {
 
         StringRedisTemplate redisTemplate = createRedisTemplate();
-        RedisLeaseCoordinator leaseCoordinator = new RedisLeaseCoordinator(redisTemplate, Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC));
+        RedisLeaseCoordinator leaseCoordinator = new RedisLeaseCoordinator(redisTemplate,
+                Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC));
         QuotaKey quotaKey = createQuotaKey();
         leaseCoordinator.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
         Optional<QuotaLease> lease = leaseCoordinator.acquireLease(quotaKey, "node-a", 20, Duration.ofSeconds(60));
         assertTrue(lease.isPresent());
         QuotaLease quotaLease = lease.get();
-        assertEquals(Instant.parse("2026-08-28T10:01:00Z"), quotaLease.getExpiresAt());
+        Instant originalExpiry = quotaLease.getExpiresAt();
+
         boolean renewed = leaseCoordinator.renewLease(quotaLease, "node-a", Duration.ofSeconds(30));
         assertTrue(renewed);
-        assertEquals(Instant.parse("2026-08-28T10:01:30Z"), quotaLease.getExpiresAt());
+        assertEquals(originalExpiry.plusSeconds(30), quotaLease.getExpiresAt());
+        String leaseKey = "traffic-control:lease:" + quotaLease.getLeaseId();
+        assertEquals(String.valueOf(quotaLease.getExpiresAt().toEpochMilli()), redisTemplate.opsForHash().get(leaseKey, "expiresAt"));
+        assertEquals((double) quotaLease.getExpiresAt().toEpochMilli(), redisTemplate.opsForZSet().score("traffic-control:quota:" + quotaKey.getPolicyId() + ":" + quotaKey.getResources() + ":leases", leaseKey));
     }
 
     @Test
@@ -132,15 +137,17 @@ class RedisLeaseCoordinatorIntegrationTest {
         QuotaKey quotaKey = createQuotaKey();
         leaseCoordinator.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
         Optional<QuotaLease> lease = leaseCoordinator.acquireLease(quotaKey, "node-a", 20, Duration.ofSeconds(60));
+
         assertTrue(lease.isPresent());
         QuotaLease quotaLease = lease.get();
-        assertEquals(Instant.parse("2026-08-28T10:01:00Z"), quotaLease.getExpiresAt());
         boolean renewedByOwner = leaseCoordinator.renewLease(quotaLease, "node-a", Duration.ofSeconds(30));
         assertTrue(renewedByOwner);
-        assertEquals(Instant.parse("2026-08-28T10:01:30Z"), quotaLease.getExpiresAt());
+        Instant expiryAfterOwnerRenewal = quotaLease.getExpiresAt();
         boolean renewedByOtherNode = leaseCoordinator.renewLease(quotaLease, "node-b", Duration.ofSeconds(30));
         assertFalse(renewedByOtherNode);
-        assertEquals(Instant.parse("2026-08-28T10:01:30Z"), quotaLease.getExpiresAt());
+        assertEquals(expiryAfterOwnerRenewal, quotaLease.getExpiresAt());
+        String leaseKey = "traffic-control:lease:" + quotaLease.getLeaseId();
+        assertEquals(String.valueOf(expiryAfterOwnerRenewal.toEpochMilli()), redisTemplate.opsForHash().get(leaseKey, "expiresAt"));
     }
 
     private StringRedisTemplate createRedisTemplate() {
@@ -171,7 +178,7 @@ class RedisLeaseCoordinatorIntegrationTest {
     }
 
     @Test
-    void shouldReclaimCapacityFromExpiredLease() {
+    void shouldReclaimCapacityFromExpiredLeaseUsingRedisTime() {
 
         MutableClock clock = new MutableClock(Instant.parse("2026-08-28T10:00:00Z"));
         StringRedisTemplate redisTemplate = createRedisTemplate();
@@ -188,12 +195,28 @@ class RedisLeaseCoordinatorIntegrationTest {
         assertEquals(20, firstLease.get().getAllocatedCapacity());
         assertEquals(20, firstLease.get().getRemainingCapacity());
 
-        /*
-         * 30 seconds have now passed.
-         * The lease is expired from the coordinator's
-         * logical point of view.
-         */
-        clock.advanceSeconds(31);
+        String leaseKey = "traffic-control:lease:"
+                + firstLease.get().getLeaseId();
+
+        String registryKey = "traffic-control:quota:"
+                + quotaKey.getPolicyId() + ":"
+                + quotaKey.getResources() + ":leases";
+
+        long expiredAtMillis = Instant.now()
+                .minusSeconds(10)
+                .toEpochMilli();
+
+        redisTemplate.opsForHash().put(
+                leaseKey,
+                "expiresAt",
+                String.valueOf(expiredAtMillis)
+        );
+
+        redisTemplate.opsForZSet().add(
+                registryKey,
+                leaseKey,
+                expiredAtMillis
+        );
         /*
          * Node B requests the entire global capacity.
          *
@@ -449,9 +472,22 @@ class RedisLeaseCoordinatorIntegrationTest {
         assertNotNull(score);
         assertEquals((double) lease1.getExpiresAt().toEpochMilli(), score);
 
-        // 4. Expired lease reclamation inside acquire script
-        // Advance clock past renewed expiry
-        clock.advanceSeconds(80);
+        // Expire lease 1 using Redis-side metadata.
+        long expiredAtMillis = Instant.now()
+                .minusSeconds(10)
+                .toEpochMilli();
+
+        redisTemplate.opsForHash().put(
+                expectedLease1Key,
+                "expiresAt",
+                String.valueOf(expiredAtMillis)
+        );
+
+        redisTemplate.opsForZSet().add(
+                expectedRegistryKey,
+                expectedLease1Key,
+                expiredAtMillis
+        );
         // Node 2 acquires 95 units: Lua script reclaims lease 1's 19 remaining capacity (80 + 19 = 99), then allocates 95
         Optional<QuotaLease> lease2Opt = coordinator.acquireLease(quotaKey, "node-2", 95, Duration.ofSeconds(30));
         assertTrue(lease2Opt.isPresent());
@@ -473,6 +509,132 @@ class RedisLeaseCoordinatorIntegrationTest {
         assertNotNull(registryAfterRelease);
         assertFalse(registryAfterRelease.contains(expectedLease2Key));
         assertEquals("99", redisTemplate.opsForValue().get(expectedCapacityKey));
+    }
+
+
+    @Test
+    void shouldUseRedisTimeWhenAcquiringLeaseRegardlessOfCoordinatorClock() {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+
+        Clock futureClock = Clock.fixed(Instant.parse("2099-01-01T00:00:00Z"), ZoneOffset.UTC);
+        RedisLeaseCoordinator coordinator = new RedisLeaseCoordinator(redisTemplate, futureClock);
+        QuotaKey quotaKey = createQuotaKey();
+        GlobalCapacityKey capacityKey = new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+        coordinator.registerCapacity(capacityKey, 100);
+        Optional<QuotaLease> lease = coordinator.acquireLease(quotaKey, "node-a", 20, Duration.ofSeconds(60));
+        assertTrue(lease.isPresent());
+        QuotaLease acquiredLease = lease.get();
+        assertTrue(acquiredLease.getIssuedAt().isBefore(Instant.parse("2099-01-01T00:00:00Z")),
+                "Lease issuedAt must come from Redis time, not the coordinator clock");
+        assertTrue(acquiredLease.getExpiresAt().isAfter(acquiredLease.getIssuedAt()), "Lease expiry must be after its Redis-issued timestamp");
+        assertEquals(acquiredLease.getIssuedAt().plusSeconds(60), acquiredLease.getExpiresAt());
+        String leaseKey = "traffic-control:lease:" + acquiredLease.getLeaseId();
+        assertEquals(String.valueOf(acquiredLease.getIssuedAt().toEpochMilli()), redisTemplate.opsForHash().get(leaseKey, "issuedAt"));
+        assertEquals(String.valueOf(acquiredLease.getExpiresAt().toEpochMilli()), redisTemplate.opsForHash().get(leaseKey, "expiresAt"));
+    }
+
+
+    @Test
+    void shouldUseRedisTimeWhenConsumingLeaseRegardlessOfCallerTime() {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+
+        Clock futureClock = Clock.fixed(
+                Instant.parse("2099-01-01T00:00:00Z"),
+                ZoneOffset.UTC
+        );
+
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(redisTemplate, futureClock);
+
+        QuotaKey quotaKey = createQuotaKey();
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+
+        coordinator.registerCapacity(capacityKey, 100);
+
+        Optional<QuotaLease> lease =
+                coordinator.acquireLease(
+                        quotaKey,
+                        "node-a",
+                        20,
+                        Duration.ofSeconds(60)
+                );
+
+        assertTrue(lease.isPresent());
+
+        LeaseConsumptionResult result = coordinator.tryConsume(
+                lease.get(),
+                "node-a",
+                Instant.parse("2099-01-01T00:00:00Z")
+        );
+
+        assertTrue(
+                result.isConsumed(),
+                "Consumption should use Redis time, not the caller-provided timestamp"
+        );
+        assertEquals(19, result.getRemainingCapacity());
+        assertEquals(19, lease.get().getRemainingCapacity());
+    }
+
+
+    @Test
+    void shouldUseRedisTimeWhenRenewingLeaseRegardlessOfCoordinatorClock() {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+
+        Clock futureClock = Clock.fixed(
+                Instant.parse("2099-01-01T00:00:00Z"),
+                ZoneOffset.UTC
+        );
+
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(redisTemplate, futureClock);
+
+        QuotaKey quotaKey = createQuotaKey();
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+
+        coordinator.registerCapacity(capacityKey, 100);
+
+        Optional<QuotaLease> lease =
+                coordinator.acquireLease(
+                        quotaKey,
+                        "node-a",
+                        20,
+                        Duration.ofSeconds(60)
+                );
+
+        assertTrue(lease.isPresent());
+
+        QuotaLease acquiredLease = lease.get();
+        Instant originalExpiry = acquiredLease.getExpiresAt();
+
+        boolean renewed = coordinator.renewLease(
+                acquiredLease,
+                "node-a",
+                Duration.ofSeconds(30)
+        );
+
+        assertTrue(renewed);
+
+        Instant expectedExpiry = originalExpiry.plusSeconds(30);
+
+        assertEquals(expectedExpiry, acquiredLease.getExpiresAt());
+
+        String leaseKey = "traffic-control:lease:" + acquiredLease.getLeaseId();
+
+        assertEquals(
+                String.valueOf(expectedExpiry.toEpochMilli()),
+                redisTemplate.opsForHash().get(leaseKey, "expiresAt")
+        );
+
+        Double registryScore = redisTemplate.opsForZSet().score(
+                "traffic-control:quota:" + quotaKey.getPolicyId()
+                        + ":" + quotaKey.getResources() + ":leases",
+                leaseKey
+        );
+
+        assertNotNull(registryScore);
+        assertEquals((double) expectedExpiry.toEpochMilli(), registryScore);
     }
 
     @BeforeEach
