@@ -159,7 +159,15 @@ public class Quota {
                 Duration.between(lastRefilledAt, updatedAt).getSeconds();
 
         if (elapsedSeconds > 0) {
-            long tokensToAdd = elapsedSeconds * appliedRefillRate;
+            long tokensToAdd;
+
+            try {
+                tokensToAdd = Math.multiplyExact(elapsedSeconds, appliedRefillRate);
+            }
+            catch (ArithmeticException exception) {
+                tokensToAdd = Long.MAX_VALUE;
+            }
+
             refill(tokensToAdd, updatedAt);
         }
 

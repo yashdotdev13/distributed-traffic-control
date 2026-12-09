@@ -103,6 +103,26 @@ class QuotaTest {
     }
 
     @Test
+    void shouldSaturateRefillWhenTransitionRefillCalculationOverflows() {
+        Quota quota = createQuota(10);
+
+        quota.updateRefillRate(Long.MAX_VALUE, START_TIME);
+
+        quota.consume();
+        quota.consume();
+        quota.consume();
+
+        Instant updatedAt = START_TIME.plusSeconds(2);
+
+        quota.transitionRefillRate(Long.MAX_VALUE, updatedAt);
+
+        assertEquals(10, quota.getCapacity());
+        assertEquals(10, quota.getAvailableCapacity());
+        assertEquals(Long.MAX_VALUE, quota.getAppliedRefillRate());
+        assertEquals(updatedAt, quota.getLastRefilledAt());
+    }
+
+    @Test
     void shouldRejectNonPositiveUpdatedCapacity() {
         Quota quota = createQuota(100);
 
