@@ -9,28 +9,55 @@ import java.util.Objects;
 public class Quota {
 
     private final QuotaKey quotaKey;
-    private final long capacity;
+    private long capacity;
     private long availableCapacity;
+    private long consumedCapacity;
     private Instant lastRefilledAt;
     private Instant windowStartedAt;
 
-    public Quota(QuotaKey quotaKey, long capacity, long availableCapacity, Instant lastRefilledAt) {
+    public Quota(
+            QuotaKey quotaKey,
+            long capacity,
+            long availableCapacity,
+            Instant lastRefilledAt
+    ) {
         this(quotaKey, capacity, availableCapacity, lastRefilledAt, lastRefilledAt);
     }
 
-    public Quota(QuotaKey quotaKey, long capacity, long availableCapacity, Instant lastRefilledAt, Instant windowStartedAt) {
-        this.quotaKey = Objects.requireNonNull(quotaKey, "quotaKey must not be null");
+    public Quota(
+            QuotaKey quotaKey,
+            long capacity,
+            long availableCapacity,
+            Instant lastRefilledAt,
+            Instant windowStartedAt
+    ) {
+        this.quotaKey = Objects.requireNonNull(
+                quotaKey, "quotaKey must not be null"
+        );
 
         if (capacity <= 0) {
-            throw new IllegalArgumentException("capacity must be greater than zero");
+            throw new IllegalArgumentException(
+                    "capacity must be greater than zero"
+            );
         }
+
         if (availableCapacity < 0 || availableCapacity > capacity) {
-            throw new IllegalArgumentException("availableCapacity must be between zero and capacity");
+            throw new IllegalArgumentException(
+                    "availableCapacity must be between zero and capacity"
+            );
         }
+
         this.capacity = capacity;
         this.availableCapacity = availableCapacity;
-        this.lastRefilledAt = Objects.requireNonNull(lastRefilledAt, "lastRefilledAt must not be null");
-        this.windowStartedAt = Objects.requireNonNull(windowStartedAt, "windowStartedAt must not be null");
+        this.consumedCapacity = capacity - availableCapacity;
+
+        this.lastRefilledAt = Objects.requireNonNull(
+                lastRefilledAt, "lastRefilledAt must not be null"
+        );
+
+        this.windowStartedAt = Objects.requireNonNull(
+                windowStartedAt, "windowStartedAt must not be null"
+        );
     }
 
     public boolean hasAvailableCapacity() {
@@ -39,22 +66,61 @@ public class Quota {
 
     public void consume() {
         if (!hasAvailableCapacity()) {
-            throw new IllegalStateException("quota has no available capacity");
+            throw new IllegalStateException(
+                    "quota has no available capacity"
+            );
         }
+
+        consumedCapacity++;
         availableCapacity--;
     }
 
+    /**
+     * Updates quota capacity without granting previously consumed capacity.
+     *
+     * If capacity decreases below the amount already consumed, the quota
+     * remains exhausted until sufficient capacity is restored through
+     * refill or window reset.
+     */
+    public void updateCapacity(long newCapacity) {
+        if (newCapacity <= 0) {
+            throw new IllegalArgumentException(
+                    "capacity must be greater than zero"
+            );
+        }
+
+        this.capacity = newCapacity;
+        this.availableCapacity = Math.max(
+                0,
+                newCapacity - consumedCapacity
+        );
+    }
+
+    /**
+     * Refills available capacity while preserving the configured capacity.
+     */
     public void refill(long tokens, Instant refilledAt) {
         if (tokens <= 0) {
             return;
         }
 
-        availableCapacity = Math.min(capacity, availableCapacity + tokens);
-        lastRefilledAt = Objects.requireNonNull(refilledAt, "refilledAt must not be null");
+        consumedCapacity = Math.max(0, consumedCapacity - tokens);
+        availableCapacity = capacity - consumedCapacity;
+
+        lastRefilledAt = Objects.requireNonNull(
+                refilledAt, "refilledAt must not be null"
+        );
     }
 
+    /**
+     * Resets the quota for a new fixed window.
+     */
     public void resetWindow(Instant windowStartedAt) {
+        this.consumedCapacity = 0;
         this.availableCapacity = capacity;
-        this.windowStartedAt = Objects.requireNonNull(windowStartedAt, "windowStartedAt must not be null");
+
+        this.windowStartedAt = Objects.requireNonNull(
+                windowStartedAt, "windowStartedAt must not be null"
+        );
     }
 }
