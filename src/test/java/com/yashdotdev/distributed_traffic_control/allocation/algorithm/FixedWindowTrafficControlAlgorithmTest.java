@@ -108,6 +108,30 @@ class FixedWindowTrafficControlAlgorithmTest {
         assertThrows(NullPointerException.class, () -> algorithm.tryConsume(quota, policy));
     }
 
+    @Test
+    void shouldResetWindowAtExactExpirationBoundary() {
+        MutableClock clock = new MutableClock(START_TIME);
+        FixedWindowTrafficControlAlgorithm algorithm =
+                new FixedWindowTrafficControlAlgorithm(clock);
+
+        TrafficPolicy policy = createPolicy(2, Duration.ofMinutes(1));
+        Quota quota = createQuota(policy, 2, START_TIME);
+
+        assertTrue(algorithm.tryConsume(quota, policy).isConsumed());
+        assertTrue(algorithm.tryConsume(quota, policy).isConsumed());
+
+        clock.advanceSeconds(59);
+
+        assertFalse(algorithm.tryConsume(quota, policy).isConsumed());
+
+        clock.advanceSeconds(1);
+
+        QuotaConsumptionResult result = algorithm.tryConsume(quota, policy);
+
+        assertTrue(result.isConsumed());
+        assertEquals(1, result.getRemainingCapacity());
+    }
+
     private TrafficPolicy createPolicy(long capacity, Duration windowDuration) {
         return new TrafficPolicy("fixed-window-policy", "Fixed Window Policy", TrafficPolicyType.FIXED_WINDOW, PolicyStatus.ACTIVE, capacity, 1, windowDuration, START_TIME);
     }

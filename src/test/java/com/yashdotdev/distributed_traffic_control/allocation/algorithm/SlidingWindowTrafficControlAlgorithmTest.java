@@ -17,6 +17,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -238,6 +243,58 @@ class SlidingWindowTrafficControlAlgorithmTest {
 
         assertTrue(result.isConsumed());
         assertEquals(0, result.getRemainingCapacity());
+    }
+
+    @Test
+    void shouldExpireRequestAtExactWindowBoundary() {
+        MutableClock clock = new MutableClock(START_TIME);
+        SlidingWindowTrafficControlAlgorithm algorithm =
+                new SlidingWindowTrafficControlAlgorithm(clock);
+
+        TrafficPolicy policy = createPolicy(1, Duration.ofMinutes(1));
+        Quota quota = createQuota(policy, 1, START_TIME);
+
+        assertTrue(algorithm.tryConsume(quota, policy).isConsumed());
+
+        clock.advanceSeconds(60);
+
+        QuotaConsumptionResult result = algorithm.tryConsume(quota, policy);
+
+        assertTrue(result.isConsumed());
+        assertEquals(0, result.getRemainingCapacity());
+    }
+
+    @Test
+    void shouldNotExceedCapacityUnderConcurrentRequests() throws Exception {
+        MutableClock clock = new MutableClock(START_TIME);
+        SlidingWindowTrafficControlAlgorithm algorithm =
+                new SlidingWindowTrafficControlAlgorithm(clock);
+
+        int capacity = 10;
+        int requestCount = 100;
+
+        TrafficPolicy policy = createPolicy(capacity, Duration.ofMinutes(1));
+        Quota quota = createQuota(policy, capacity, START_TIME);
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(10)) {
+            List<Future<Boolean>> results = new ArrayList<>();
+
+            for (int i = 0; i < requestCount; i++) {
+                results.add(executor.submit(
+                        () -> algorithm.tryConsume(quota, policy).isConsumed()
+                ));
+            }
+
+            long allowedRequests = 0;
+
+            for (Future<Boolean> result : results) {
+                if (result.get()) {
+                    allowedRequests++;
+                }
+            }
+
+            assertEquals(capacity, allowedRequests);
+        }
     }
 
 
