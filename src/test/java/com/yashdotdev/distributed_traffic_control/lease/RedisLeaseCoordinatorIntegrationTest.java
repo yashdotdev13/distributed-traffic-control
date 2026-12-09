@@ -679,6 +679,417 @@ class RedisLeaseCoordinatorIntegrationTest {
         );
     }
 
+
+
+    @Test
+    void shouldNotExceedCapacityAfterRefill() throws InterruptedException {
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(createRedisTemplate());
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey("capacity-boundary-policy", "/api/capacity");
+
+        for (int i = 0; i < 5; i++) {
+            assertTrue(coordinator.tryConsume(capacityKey, 5, 1, Instant.now()) >= 0);
+        }
+
+        assertEquals(-1L, coordinator.tryConsume(capacityKey, 5, 1, Instant.now()));
+
+        // Allow enough time to refill the bucket to its maximum capacity.
+        Thread.sleep(5500);
+
+        for (int i = 0; i < 5; i++) {
+            assertTrue(coordinator.tryConsume(capacityKey, 5, 1, Instant.now()) >= 0);
+        }
+
+        assertEquals(-1L, coordinator.tryConsume(capacityKey, 5, 1, Instant.now()));
+    }
+
+
+    @Test
+    void shouldAllowFractionalTokenRefill() throws InterruptedException {
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(createRedisTemplate());
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey("fractional-refill-policy", "/api/fractional");
+
+        assertTrue(coordinator.tryConsume(capacityKey, 1, 2, Instant.now()) >= 0);
+        assertEquals(-1L, coordinator.tryConsume(capacityKey, 1, 2, Instant.now()));
+
+        Thread.sleep(600);
+
+        // At 2 tokens/second, approximately 1.2 tokens have accumulated.
+        assertTrue(coordinator.tryConsume(capacityKey, 1, 2, Instant.now()) >= 0);
+    }
+
+
+    @Test
+    void shouldNotExceedAvailableTokensDuringConcurrentConsumption() throws Exception {
+        RedisLeaseCoordinator firstCoordinator =
+                new RedisLeaseCoordinator(createRedisTemplate());
+        RedisLeaseCoordinator secondCoordinator =
+                new RedisLeaseCoordinator(createRedisTemplate());
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey("concurrent-token-policy", "/api/concurrent");
+
+        int capacity = 20;
+        int numberOfRequests = 100;
+
+        ExecutorService executor = Executors.newFixedThreadPool(20);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        List<Future<Long>> futures = new ArrayList<>();
+
+        try {
+            for (int i = 0; i < numberOfRequests; i++) {
+                RedisLeaseCoordinator coordinator =
+                        i % 2 == 0 ? firstCoordinator : secondCoordinator;
+
+                futures.add(executor.submit(() -> {
+                    startLatch.await();
+                    return coordinator.tryConsume(
+                            capacityKey, capacity, 1, Instant.now());
+                }));
+            }
+
+            startLatch.countDown();
+
+            int successfulRequests = 0;
+
+            for (Future<Long> future : futures) {
+                if (future.get() >= 0) {
+                    successfulRequests++;
+                }
+            }
+
+            assertEquals(capacity, successfulRequests);
+        }
+        finally {
+            executor.shutdownNow();
+        }
+    }
+
+
+    @Test
+    void shouldClampExistingTokensWhenCapacityDecreases() {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(redisTemplate);
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(
+                        "capacity-update-policy",
+                        "/api/capacity-update"
+                );
+
+        String bucketKey =
+                coordinator.getKeyBuilder().tokenBucketKey(capacityKey);
+
+        long now = System.currentTimeMillis();
+
+        // Simulate a valid bucket containing 9 tokens.
+        redisTemplate.opsForHash().put(bucketKey, "tokens", "9");
+        redisTemplate.opsForHash().put(
+                bucketKey,
+                "lastRefillMillis",
+                String.valueOf(now)
+        );
+        redisTemplate.opsForHash().put(bucketKey, "refillRate", "1");
+
+        // A subsequent request uses the reduced capacity.
+        long remaining = coordinator.tryConsume(
+                capacityKey,
+                5,
+                1,
+                Instant.now()
+        );
+
+        assertTrue(remaining >= 0);
+        assertTrue(remaining <= 4);
+    }
+
+    @Test
+    void shouldRejectIncompleteTokenBucketState() {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(redisTemplate);
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(
+                        "incomplete-token-bucket-policy",
+                        "/api/incomplete"
+                );
+
+        String bucketKey =
+                coordinator.getKeyBuilder().tokenBucketKey(capacityKey);
+
+        // Simulate an incomplete bucket: tokens exist, timestamp is missing.
+        redisTemplate.opsForHash().put(bucketKey, "tokens", "3");
+
+        long remaining = coordinator.tryConsume(
+                capacityKey,
+                10,
+                1,
+                Instant.now()
+        );
+
+        assertEquals(
+                -1L,
+                remaining,
+                "An incomplete bucket must fail closed"
+        );
+
+        assertEquals(
+                "3",
+                redisTemplate.opsForHash().get(bucketKey, "tokens"),
+                "Rejecting an incomplete bucket must not modify its token balance"
+        );
+
+        assertFalse(
+                redisTemplate.opsForHash().hasKey(bucketKey, "lastRefillMillis"),
+                "The missing timestamp must not be silently initialized"
+        );
+    }
+
+    @Test
+    void shouldPreserveTokenBalanceWhenMigratingLegacyBucket() {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(redisTemplate);
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(
+                        "legacy-token-bucket-policy",
+                        "/api/legacy"
+                );
+
+        String bucketKey =
+                coordinator.getKeyBuilder().tokenBucketKey(capacityKey);
+
+        // Simulate a legacy bucket without the refillRate field.
+        redisTemplate.opsForHash().put(bucketKey, "tokens", "3");
+        redisTemplate.opsForHash().put(
+                bucketKey,
+                "lastRefillMillis",
+                String.valueOf(System.currentTimeMillis())
+        );
+
+        long remaining = coordinator.tryConsume(
+                capacityKey,
+                10,
+                1,
+                Instant.now()
+        );
+
+        assertEquals(
+                2L,
+                remaining,
+                "Migration must preserve the existing token balance"
+        );
+
+        assertEquals(
+                "1",
+                redisTemplate.opsForHash().get(bucketKey, "refillRate")
+        );
+    }
+    @Test
+    void shouldPreserveExistingTokensWhenCapacityIncreases() {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+        RedisLeaseCoordinator coordinator = new RedisLeaseCoordinator(redisTemplate);
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey("capacity-increase-policy", "/api/capacity-increase");
+
+        coordinator.tryConsume(capacityKey, 5, 1, Instant.now());
+
+        String bucketKey = coordinator.getKeyBuilder().tokenBucketKey(capacityKey);
+
+        // Simulate a bucket containing 2 tokens.
+        redisTemplate.opsForHash().put(bucketKey, "tokens", "2");
+
+        long remaining = coordinator.tryConsume(
+                capacityKey, 10, 1, Instant.now());
+
+        assertEquals(1, remaining);
+    }
+
+    @Test
+    void shouldApplyNewRefillRateOnlyAfterPolicyUpdate() throws InterruptedException {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+        RedisLeaseCoordinator coordinator = new RedisLeaseCoordinator(redisTemplate);
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey("refill-rate-update-policy", "/api/refill-update");
+
+        // Exhaust the bucket using the old refill rate.
+        for (int i = 0; i < 10; i++) {
+            assertTrue(
+                    coordinator.tryConsume(capacityKey, 10, 1, Instant.now()) >= 0
+            );
+        }
+
+        assertEquals(
+                -1L,
+                coordinator.tryConsume(capacityKey, 10, 1, Instant.now())
+        );
+
+        // Wait approximately one second at the old refill rate.
+        Thread.sleep(1100);
+
+        // Change refill rate from 1 to 10 tokens per second.
+        assertTrue(
+                coordinator.tryConsume(capacityKey, 10, 10, Instant.now()) >= 0
+        );
+
+        // The old rate should have generated only approximately one token.
+        // After consuming it, the next request must be rejected.
+        assertEquals(
+                -1L,
+                coordinator.tryConsume(capacityKey, 10, 10, Instant.now())
+        );
+    }
+
+    @Test
+    void shouldNotRefillOrChangeRateWhenRedisTimeMovesBackwards() {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(redisTemplate);
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(
+                        "backward-clock-policy",
+                        "/api/backward-clock"
+                );
+
+        String bucketKey =
+                coordinator.getKeyBuilder().tokenBucketKey(capacityKey);
+
+        long futureTimestamp = System.currentTimeMillis() + 60_000;
+
+        redisTemplate.opsForHash().put(bucketKey, "tokens", "3");
+        redisTemplate.opsForHash().put(
+                bucketKey,
+                "lastRefillMillis",
+                String.valueOf(futureTimestamp)
+        );
+        redisTemplate.opsForHash().put(bucketKey, "refillRate", "2");
+
+        long remaining = coordinator.tryConsume(
+                capacityKey,
+                10,
+                5,
+                Instant.now()
+        );
+
+        assertEquals(2L, remaining);
+        assertEquals(
+                String.valueOf(futureTimestamp),
+                redisTemplate.opsForHash().get(bucketKey, "lastRefillMillis")
+        );
+        assertEquals(
+                "2",
+                redisTemplate.opsForHash().get(bucketKey, "refillRate")
+        );
+    }
+
+    @Test
+    void shouldAcceptMaximumSafeLuaInteger() {
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(createRedisTemplate());
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey("max-safe-policy", "/api/max-safe");
+
+        assertDoesNotThrow(() -> coordinator.tryConsume(
+                capacityKey,
+                9_007_199_254_740_991L,
+                1,
+                Instant.now()
+        ));
+    }
+
+    @Test
+    void shouldRejectCapacityAboveMaximumSafeLuaInteger() {
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(createRedisTemplate());
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey("unsafe-capacity-policy", "/api/unsafe");
+
+        assertThrows(IllegalArgumentException.class, () ->
+                coordinator.tryConsume(
+                        capacityKey,
+                        9_007_199_254_740_992L,
+                        1,
+                        Instant.now()
+                )
+        );
+    }
+
+    @Test
+    void shouldRejectRefillRateAboveMaximumSafeLuaInteger() {
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(createRedisTemplate());
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey("unsafe-refill-policy", "/api/unsafe-refill");
+
+        assertThrows(IllegalArgumentException.class, () ->
+                coordinator.tryConsume(
+                        capacityKey,
+                        10,
+                        Long.MAX_VALUE,
+                        Instant.now()
+                )
+        );
+    }
+
+    @Test
+    void shouldSaturateBucketWithoutLargeIntermediateMultiplication() {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+        RedisLeaseCoordinator coordinator =
+                new RedisLeaseCoordinator(redisTemplate);
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(
+                        "refill-saturation-policy",
+                        "/api/refill-saturation"
+                );
+
+        String bucketKey =
+                coordinator.getKeyBuilder().tokenBucketKey(capacityKey);
+
+        long now = System.currentTimeMillis();
+
+        // Start with one token and an old refill timestamp.
+        redisTemplate.opsForHash().put(bucketKey, "tokens", "1");
+        redisTemplate.opsForHash().put(
+                bucketKey,
+                "lastRefillMillis",
+                String.valueOf(now - 86_400_000L)
+        );
+        redisTemplate.opsForHash().put(bucketKey, "refillRate", "1000000");
+
+        long remaining = coordinator.tryConsume(
+                capacityKey,
+                100,
+                1000000,
+                Instant.now()
+        );
+
+        assertEquals(
+                99L,
+                remaining,
+                "A sufficiently old bucket must saturate at capacity before consuming"
+        );
+
+        assertEquals(
+                "99",
+                redisTemplate.opsForHash().get(bucketKey, "tokens")
+        );
+    }
+
     @BeforeEach
     void cleanRedis() {
         StringRedisTemplate redisTemplate = createRedisTemplate();
@@ -703,6 +1114,7 @@ class RedisLeaseCoordinatorIntegrationTest {
         public Instant instant() {
             return currentTime;
         }
+
         private void advanceSeconds(long seconds) {
             currentTime = currentTime.plusSeconds(seconds);
         }

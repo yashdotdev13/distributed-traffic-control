@@ -19,74 +19,109 @@ public class RedisLeaseCoordinator
 
     private static final String DEFAULT_NAMESPACE = "traffic-control";
 
+    private static final long MAX_SAFE_LUA_INTEGER = 9_007_199_254_740_991L;
+
     private static final DefaultRedisScript<Long> TOKEN_BUCKET_SCRIPT =
             new DefaultRedisScript<>("""
-                    local capacity = tonumber(ARGV[1])
-                    local refillRate = tonumber(ARGV[2])
+            local capacity = tonumber(ARGV[1])
+            local refillRate = tonumber(ARGV[2])
 
-                    -- Use Redis server time so all gateways share one clock.
-                    local redisTime = redis.call('TIME')
-                    local now = tonumber(redisTime[1]) * 1000
-                        + math.floor(tonumber(redisTime[2]) / 1000)
+            -- Use Redis server time so all gateways share one clock.
+            local redisTime = redis.call('TIME')
+            local now = tonumber(redisTime[1]) * 1000
+                + math.floor(tonumber(redisTime[2]) / 1000)
 
-                    if not capacity or capacity <= 0
-                       or not refillRate or refillRate <= 0 then
-                        return -1
-                    end
+            if not capacity or capacity <= 0
+               or not refillRate or refillRate <= 0 then
+                return -1
+            end
 
-                    -- Read the current shared bucket state.
-                    local state = redis.call(
-                        'HMGET',
-                        KEYS[1],
-                        'tokens',
-                        'lastRefillMillis'
-                    )
+            -- Read the current shared bucket state.
+            local state = redis.call(
+                'HMGET',
+                KEYS[1],
+                'tokens',
+                'lastRefillMillis',
+                'refillRate'
+            )
 
-                    local tokens = tonumber(state[1])
-                    local lastRefill = tonumber(state[2])
+            local tokens = tonumber(state[1])
+            local lastRefill = tonumber(state[2])
+            local previousRefillRate = tonumber(state[3])
 
-                    -- Initialize a missing bucket with full capacity.
-                    if not tokens or not lastRefill then
-                        tokens = capacity
-                        lastRefill = now
-                    end
+            -- Initialize only when the bucket does not exist.
+            if redis.call('EXISTS', KEYS[1]) == 0 then
+                tokens = capacity
+                lastRefill = now
+                previousRefillRate = refillRate
+            else
+                -- Existing buckets must contain valid token and timestamp fields.
+                if not tokens or not lastRefill then
+                    return -1
+                end
 
-                    -- Refill proportionally to elapsed time, capped at capacity.
-                    if now > lastRefill then
-                        local elapsed = now - lastRefill
+                -- Migrate a legacy bucket without resetting its token balance.
+                if not previousRefillRate then
+                    previousRefillRate = refillRate
+                elseif previousRefillRate <= 0 then
+                    return -1
+                end
+            end
 
-                        tokens = math.min(
-                            capacity,
-                            tokens + elapsed * refillRate / 1000
-                        )
+            -- Reject invalid or out-of-range stored state.
+            if tokens < 0 or lastRefill < 0 then
+                return -1
+            end
 
-                        lastRefill = now
-                    end
+            -- Refill using the previously applied refill rate.
+            if now > lastRefill then
+                local elapsed = now - lastRefill
+                local tokensNeeded = capacity - tokens
+                local elapsedSeconds = elapsed / 1000
 
-                    -- Reject without consuming when fewer than one token remains.
-                    if tokens < 1 then
-                        redis.call(
-                            'HSET',
-                            KEYS[1],
-                            'tokens', tostring(tokens),
-                            'lastRefillMillis', tostring(lastRefill)
-                        )
+                -- Saturate before multiplication to avoid unnecessarily
+                -- large intermediate values.
+                if elapsedSeconds >= tokensNeeded / previousRefillRate then
+                    tokens = capacity
+                else
+                    tokens = tokens + elapsedSeconds * previousRefillRate
+                end
 
-                        return -1
-                    end
+                lastRefill = now
 
-                    -- Atomically consume one token.
-                    tokens = tokens - 1
+                -- Apply the new rate only after processing elapsed time.
+                previousRefillRate = refillRate
+            end
 
-                    redis.call(
-                        'HSET',
-                        KEYS[1],
-                        'tokens', tostring(tokens),
-                        'lastRefillMillis', tostring(lastRefill)
-                    )
+            -- Immediately enforce a reduced capacity.
+            tokens = math.min(tokens, capacity)
 
-                    return math.floor(tokens)
-                    """, Long.class);
+            -- Reject without consuming when fewer than one token remains.
+            if tokens < 1 then
+                redis.call(
+                    'HSET',
+                    KEYS[1],
+                    'tokens', tostring(tokens),
+                    'lastRefillMillis', tostring(lastRefill),
+                    'refillRate', tostring(previousRefillRate)
+                )
+
+                return -1
+            end
+
+            -- Atomically consume one token.
+            tokens = tokens - 1
+
+            redis.call(
+                'HSET',
+                KEYS[1],
+                'tokens', tostring(tokens),
+                'lastRefillMillis', tostring(lastRefill),
+                'refillRate', tostring(previousRefillRate)
+            )
+
+            return math.floor(tokens)
+            """, Long.class);
 
     private static final DefaultRedisScript<Long> INITIALIZE_TOKEN_BUCKET_SCRIPT =
             new DefaultRedisScript<>("""
@@ -706,7 +741,15 @@ public class RedisLeaseCoordinator
             throw new IllegalArgumentException("capacityKey must not be null");
         }
         if (capacity <= 0 || refillRate <= 0) {
-            throw new IllegalArgumentException("capacity and refillRate must be greater than zero");
+            throw new IllegalArgumentException(
+                    "capacity and refillRate must be greater than zero");
+        }
+
+        if (capacity > MAX_SAFE_LUA_INTEGER
+                || refillRate > MAX_SAFE_LUA_INTEGER) {
+            throw new IllegalArgumentException(
+                    "capacity and refillRate must not exceed "
+                            + MAX_SAFE_LUA_INTEGER);
         }
         if (currentTime == null) {
             throw new IllegalArgumentException("currentTime must not be null");
