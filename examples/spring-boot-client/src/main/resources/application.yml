@@ -1,0 +1,8 @@
+﻿server:
+  port: 8091
+
+traffic-control:
+  client:
+    base-url: ${TRAFFIC_CONTROL_URL:http://localhost:8081}
+    connect-timeout: 2s
+    read-timeout: 3s
