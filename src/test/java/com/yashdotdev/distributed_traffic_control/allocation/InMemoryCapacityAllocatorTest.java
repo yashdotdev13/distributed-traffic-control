@@ -634,6 +634,181 @@ class InMemoryCapacityAllocatorTest {
     }
 
 
+    @Test
+    void shouldAcquireNewLeaseWhenPolicyCapacityChanges() {
+
+        Clock clock = Clock.fixed(
+                Instant.parse("2026-08-28T10:00:00Z"),
+                ZoneOffset.UTC
+        );
+
+        InMemoryLeaseCoordinator leaseCoordinator =
+                new InMemoryLeaseCoordinator(clock);
+
+        AllocationProperties allocationProperties = new AllocationProperties();
+        allocationProperties.setNodeId("node-1");
+        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
+
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                allocationProperties,
+                leaseStore,
+                clock
+        );
+
+        QuotaKey quotaKey = createQuotaKey();
+
+        leaseCoordinator.registerCapacity(
+                new GlobalCapacityKey(
+                        quotaKey.getPolicyId(),
+                        quotaKey.getResources()
+                ),
+                100
+        );
+
+        TrafficPolicy originalPolicy = new TrafficPolicy(
+                "test-policy",
+                "Test Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                40,
+                10,
+                Instant.parse("2026-08-28T09:00:00Z")
+        );
+
+        TrafficPolicy updatedPolicy = new TrafficPolicy(
+                "test-policy",
+                "Test Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                60,
+                10,
+                Instant.parse("2026-08-28T09:00:00Z")
+        );
+
+        QuotaLease originalLease =
+                allocator.allocate(originalPolicy, quotaKey).orElseThrow();
+
+        assertEquals(40, originalLease.getAllocatedCapacity());
+
+        QuotaLease updatedLease =
+                allocator.allocate(updatedPolicy, quotaKey).orElseThrow();
+
+        assertNotSame(originalLease, updatedLease);
+        assertEquals(60, updatedLease.getAllocatedCapacity());
+        assertEquals(60, updatedLease.getRemainingCapacity());
+
+        assertSame(updatedLease, leaseStore.find(quotaKey).orElseThrow());
+
+        // The original lease must no longer be consumable.
+        LeaseConsumptionResult oldLeaseResult =
+                leaseCoordinator.tryConsume(
+                        originalLease,
+                        "node-1",
+                        clock.instant()
+                );
+
+        assertFalse(oldLeaseResult.isConsumed());
+    }
+
+    @Test
+    void shouldNotAcquireReplacementWhenExistingLeaseReleaseFails() {
+
+        Clock clock = Clock.fixed(
+                Instant.parse("2026-08-28T10:00:00Z"),
+                ZoneOffset.UTC
+        );
+
+        InMemoryLeaseCoordinator delegate = new InMemoryLeaseCoordinator(clock);
+
+        AllocationProperties properties = new AllocationProperties();
+        properties.setNodeId("node-1");
+        properties.setLeaseDuration(Duration.ofSeconds(60));
+
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        QuotaKey quotaKey = createQuotaKey();
+
+        delegate.registerCapacity(
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()),
+                100
+        );
+
+        QuotaLease existingLease = delegate.acquireLease(
+                quotaKey,
+                "node-1",
+                40,
+                Duration.ofSeconds(60)
+        ).orElseThrow();
+
+        leaseStore.save(existingLease);
+
+        AtomicInteger acquisitionAttempts = new AtomicInteger();
+
+        LeaseCoordinator failingCoordinator = new LeaseCoordinator() {
+
+            @Override
+            public void registerCapacity(GlobalCapacityKey key, long capacity) {
+                delegate.registerCapacity(key, capacity);
+            }
+
+            @Override
+            public boolean removeCapacity(GlobalCapacityKey key) {
+                return delegate.removeCapacity(key);
+            }
+
+            @Override
+            public Optional<QuotaLease> acquireLease(
+                    QuotaKey key, String nodeId, long capacity, Duration duration) {
+                acquisitionAttempts.incrementAndGet();
+                return delegate.acquireLease(key, nodeId, capacity, duration);
+            }
+
+            @Override
+            public LeaseConsumptionResult tryConsume(
+                    QuotaLease lease, String nodeId, Instant time) {
+                return delegate.tryConsume(lease, nodeId, time);
+            }
+
+            @Override
+            public boolean renewLease(
+                    QuotaLease lease, String nodeId, Duration extension) {
+                return delegate.renewLease(lease, nodeId, extension);
+            }
+
+            @Override
+            public boolean releaseLease(QuotaLease lease) {
+                return false;
+            }
+        };
+
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
+                failingCoordinator,
+                new FixedAllocationStrategy(),
+                properties,
+                leaseStore,
+                clock
+        );
+
+        TrafficPolicy updatedPolicy = new TrafficPolicy(
+                "test-policy",
+                "Test Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                60,
+                10,
+                Instant.parse("2026-08-28T09:00:00Z")
+        );
+
+        Optional<QuotaLease> result = allocator.allocate(updatedPolicy, quotaKey);
+
+        assertTrue(result.isEmpty());
+        assertSame(existingLease, leaseStore.find(quotaKey).orElseThrow());
+        assertEquals(0, acquisitionAttempts.get());
+    }
+
     private QuotaKey createQuotaKey() {
         return new QuotaKey("test-policy", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders");
     }

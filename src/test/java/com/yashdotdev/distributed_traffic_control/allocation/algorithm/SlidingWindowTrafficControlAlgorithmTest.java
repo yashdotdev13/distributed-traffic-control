@@ -144,6 +144,103 @@ class SlidingWindowTrafficControlAlgorithmTest {
         assertThrows(NullPointerException.class, () -> algorithm.tryConsume(quota, policy));
     }
 
+
+    @Test
+    void shouldPreserveOriginalExpirationWhenWindowDurationIncreases() {
+
+        MutableClock clock = new MutableClock(START_TIME);
+        SlidingWindowTrafficControlAlgorithm algorithm =
+                new SlidingWindowTrafficControlAlgorithm(clock);
+
+        TrafficPolicy oldPolicy = createPolicy(2, Duration.ofMinutes(1));
+        TrafficPolicy newPolicy = createPolicy(2, Duration.ofMinutes(5));
+
+        Quota quota = createQuota(oldPolicy, 2, START_TIME);
+
+        // Request 1 expires at 10:01:00.
+        algorithm.tryConsume(quota, oldPolicy);
+
+        clock.advanceSeconds(30);
+
+        // Request 2 expires at 10:01:30.
+        algorithm.tryConsume(quota, oldPolicy);
+
+        // At 10:01:01, request 1 has expired.
+        clock.advanceSeconds(31);
+
+        QuotaConsumptionResult result =
+                algorithm.tryConsume(quota, newPolicy);
+
+        assertTrue(result.isConsumed());
+        assertEquals(0, result.getRemainingCapacity());
+    }
+
+    @Test
+    void shouldPreserveOriginalExpirationWhenWindowDurationDecreases() {
+
+        MutableClock clock = new MutableClock(START_TIME);
+        SlidingWindowTrafficControlAlgorithm algorithm =
+                new SlidingWindowTrafficControlAlgorithm(clock);
+
+        TrafficPolicy oldPolicy = createPolicy(2, Duration.ofMinutes(5));
+        TrafficPolicy newPolicy = createPolicy(2, Duration.ofMinutes(1));
+
+        Quota quota = createQuota(oldPolicy, 2, START_TIME);
+
+        // Request 1 expires at 10:05:00.
+        algorithm.tryConsume(quota, oldPolicy);
+
+        clock.advanceSeconds(30);
+
+        // Request 2 expires at 10:05:30.
+        algorithm.tryConsume(quota, oldPolicy);
+
+        // New requests now use a 1-minute duration.
+        clock.advanceSeconds(31);
+
+        // Both old requests are still active under their original policy.
+        QuotaConsumptionResult result =
+                algorithm.tryConsume(quota, newPolicy);
+
+        assertFalse(result.isConsumed());
+        assertEquals(0, result.getRemainingCapacity());
+    }
+
+    @Test
+    void shouldRemoveExpiredRequestsRegardlessOfExpirationOrder() {
+
+        MutableClock clock = new MutableClock(START_TIME);
+        SlidingWindowTrafficControlAlgorithm algorithm =
+                new SlidingWindowTrafficControlAlgorithm(clock);
+
+        TrafficPolicy longWindowPolicy =
+                createPolicy(2, Duration.ofMinutes(5));
+
+        TrafficPolicy shortWindowPolicy =
+                createPolicy(2, Duration.ofMinutes(1));
+
+        Quota quota = createQuota(longWindowPolicy, 2, START_TIME);
+
+        // First request expires at 10:05:00.
+        algorithm.tryConsume(quota, longWindowPolicy);
+
+        clock.advanceSeconds(10);
+
+        // Second request expires at 10:01:10.
+        algorithm.tryConsume(quota, shortWindowPolicy);
+
+        // At 10:01:11, the second request is expired,
+        // but the first request is still active.
+        clock.advanceSeconds(61);
+
+        QuotaConsumptionResult result =
+                algorithm.tryConsume(quota, shortWindowPolicy);
+
+        assertTrue(result.isConsumed());
+        assertEquals(0, result.getRemainingCapacity());
+    }
+
+
     private TrafficPolicy createPolicy(long capacity, Duration windowDuration) {
         return new TrafficPolicy("sliding-window-policy", "Sliding Window Policy", TrafficPolicyType.SLIDING_WINDOW, PolicyStatus.ACTIVE, capacity, 1, windowDuration, START_TIME);
     }
