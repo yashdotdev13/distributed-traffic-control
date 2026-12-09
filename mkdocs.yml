@@ -95,6 +95,9 @@ nav:
       - Graceful Shutdown: operations/graceful-shutdown.md
       - Production Checklist: operations/production-checklist.md
 
+  - Articles:
+      - How Distributed Traffic Control Works: articles/how-distributed-traffic-control-works.md
+
   - Benchmarks:
       - Benchmark & Validation: benchmarks/benchmark-and-validation.md
 

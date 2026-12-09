@@ -157,10 +157,12 @@ A lease is stored as a Redis hash with these fields:
 
 ### Token-bucket key
 
-The key builder defines this structure:
+The token-bucket key is generated through `RedisKeyBuilder.tokenBucketKey()`, which respects the configured Redis key namespace.
+
+For example, with the default namespace:
 
 ```text
-{namespace}:token-bucket:{policyId}:{resource}
+traffic-control:token-bucket:default-policy:/api/orders
 ```
 
 The token-bucket state is stored in a Redis hash:
@@ -260,7 +262,7 @@ The script returns:
 | `1` | Lease acquired |
 | `0` | Capacity is unavailable or not registered |
 
-The Java implementation generates a UUID for the lease ID and calculates its issue and expiration timestamps using the injected `Clock`.
+The Java implementation generates a UUID for the lease ID. Redis server time is used by the acquisition script to determine the lease's issue and expiration timestamps, ensuring that distributed lease timing does not depend on individual gateway clocks.
 
 ### Acquisition sequence
 
@@ -501,8 +503,8 @@ The current implementation has several characteristics worth understanding:
 - **Lease ownership:** Each lease records its owning gateway node.
 - **Capacity recovery:** Unused capacity is returned on release or reclaimed after expiration during a later acquisition.
 - **Lazy reclamation:** Expired leases are reclaimed during acquisition rather than by a dedicated background worker.
-- **Shared token-bucket clock:** Redis `TIME` is used for token refill calculations.
-- **Configurable key namespace:** The key builder supports namespaced keys, but the current token-bucket execution path uses a hardcoded prefix.
+- **Shared Redis clock:** Redis `TIME` is used for distributed lease timing and token-bucket refill calculations.
+- **Configurable key namespace:** `RedisKeyBuilder` centralizes Redis key construction, including token-bucket keys, and respects the configured namespace.
 - **Startup dependency:** Global capacity registration must succeed for the bootstrap runner to complete successfully.
 
 ## Related documentation

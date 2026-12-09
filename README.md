@@ -60,39 +60,52 @@
 
 ---
 
-## 🎯 Overview
+## Overview
 
-Managing traffic within a single application instance is relatively straightforward. The challenge begins when multiple independent instances must enforce the same global capacity limit.
+**Globally coordinated traffic control for distributed systems.**
 
-A traditional in-memory rate limiter maintains separate counters on each instance. This can unintentionally multiply the effective global limit.
+Distributed Traffic Control is an open-source, Redis-backed traffic-control system that enables multiple application instances to enforce shared traffic limits through distributed coordination.
 
-**Distributed Traffic Control** addresses this problem by separating request enforcement from global capacity coordination.
+When an application runs across multiple instances, enforcing a global request limit becomes more complicated. Each instance has its own memory and local counters. Without coordination, independently enforced limits can exceed the intended global capacity.
 
-The system uses two layers:
+Distributed Traffic Control addresses this problem by providing a centralized traffic-decision service backed by Redis. Multiple application instances can request traffic decisions against shared policies and coordinated capacity.
 
-1. **Local quota enforcement** — fast, in-memory request evaluation on each gateway.
-2. **Global capacity coordination** — Redis-backed leases that distribute bounded portions of a shared capacity pool across gateway instances.
+The system combines two coordination paths:
 
-This allows multiple application instances to process requests independently while coordinating against a common global capacity boundary.
+1. **Lease-based capacity allocation** — gateways reserve portions of a shared global capacity pool and consume their allocated capacity.
+2. **Distributed token bucket** — gateways atomically consume tokens from a shared Redis bucket.
 
-## ✨ Features
+## Why Distributed Traffic Control?
 
-- Distributed traffic control across multiple gateway instances.
-- Redis-backed global capacity coordination.
-- Lease-based capacity allocation and ownership.
-- Atomic Redis Lua scripts for distributed state mutations.
-- Bounded lease allocation to prevent excessive reservations.
-- Lease acquisition, consumption, renewal, release, and expiration.
-- Expired-capacity reclamation.
-- Concurrent allocation protection.
-- Token Bucket, Fixed Window, and Sliding Window algorithms.
-- Prometheus metrics and Grafana dashboards.
-- OpenTelemetry distributed tracing with OTLP.
-- JUnit 5 and Testcontainers integration testing.
-- Docker Compose local environment.
-- GitHub Actions CI.
-- AWS deployment using ECR, EC2, ALB, ElastiCache Redis, and SSM.
-- k6 performance and distributed-load validation.
+Consider an application running three instances with a global limit of 1,000 requests.
+
+If each instance independently allows 1,000 requests, the combined system could allow up to 3,000 requests instead of the intended global limit.
+
+Distributed Traffic Control coordinates these decisions through shared Redis state, helping participating instances enforce a common capacity boundary.
+
+## Key Capabilities
+
+- **Distributed traffic decisions:** Coordinate traffic evaluation across multiple gateway instances.
+- **Redis-backed coordination:** Maintain shared capacity and policy state using Redis.
+- **Lease-based allocation:** Reserve portions of global capacity for individual gateway instances.
+- **Atomic operations:** Use Redis Lua scripts for critical distributed state transitions.
+- **Multiple algorithms:** Support Token Bucket, Fixed Window, and Sliding Window traffic-control algorithms.
+- **Policy management:** Create, retrieve, update, activate, and deactivate traffic policies.
+- **Observability:** Integrate Micrometer, Prometheus, Grafana, and OpenTelemetry tracing.
+- **Containerized environment:** Run multiple gateway instances and supporting infrastructure using Docker Compose.
+- **Lease lifecycle management:** Support lease acquisition, consumption, renewal, release, and expiration.
+- **Capacity reclamation:** Recover unused capacity from expired leases during subsequent acquisitions.
+- **Concurrency safeguards:** Protect local allocator lifecycle operations and distributed state transitions.
+- **Testing:** Include JUnit 5 and Testcontainers integration tests.
+- **Performance validation:** Include k6-based load testing and documented benchmark results.
+- **Deployment:** Provide Docker Compose and AWS deployment guidance.
+
+## Who Is It For?
+
+- **Backend developers** interested in enforcing shared traffic limits across distributed application instances.
+- **Spring Boot developers** exploring Redis-backed coordination and traffic-control integration.
+- **Students and learners** studying distributed systems, concurrency, atomic operations, and resource allocation.
+- **Open-source contributors** interested in backend infrastructure and distributed systems engineering.
 
 ---
 
@@ -167,31 +180,24 @@ For the complete design, see the [Architecture Documentation](docs/architecture/
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
+
+Get Distributed Traffic Control running locally using Docker Compose.
 
 ### Prerequisites
 
-Make sure you have the following installed:
-
 - Java 21
-- Docker Desktop
+- Docker Desktop or Docker Engine with Docker Compose V2
 - Git
 
-### Clone the repository
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/yashdotdev13/distributed-traffic-control.git
-
 cd distributed-traffic-control
 ```
 
-### Run the test suite
-
-**Linux / macOS**
-
-```bash
-./mvnw -B verify
-```
+### 2. Verify the project
 
 **Windows PowerShell**
 
@@ -199,21 +205,34 @@ cd distributed-traffic-control
 .\mvnw.cmd -B verify
 ```
 
-### Start the local environment
+**Linux / macOS**
 
 ```bash
-docker compose build
-
-docker compose up -d
+./mvnw -B verify
 ```
 
-Check running services:
+### 3. Build the Docker image
 
 ```bash
+docker build -t distributed-traffic-control:latest .
+```
+
+### 4. Start the services
+
+```bash
+docker compose up -d
 docker compose ps
 ```
 
-### Verify gateway health
+The environment starts:
+
+- Three Spring Boot gateway instances.
+- Redis for shared coordination.
+- Prometheus for metrics collection.
+- Grafana for dashboards.
+- Jaeger for distributed tracing.
+
+### 5. Verify the gateways
 
 ```text
 http://localhost:8081/actuator/health
@@ -221,14 +240,52 @@ http://localhost:8082/actuator/health
 http://localhost:8083/actuator/health
 ```
 
-### Stop the environment
+Each healthy gateway should report its application health status.
+
+### 6. Send your first traffic evaluation request
+
+The following example uses PowerShell:
+
+```powershell
+$body = @{
+    requestId = "request-001"
+    subject = @{
+        subjectId = "user-123"
+        type = "USER"
+    }
+    resource = "/api/orders"
+    requestedAt = (Get-Date).ToUniversalTime().ToString("o")
+} | ConvertTo-Json -Depth 5
+
+Invoke-RestMethod `
+    -Uri "http://localhost:8081/api/v1/traffic/evaluate" `
+    -Method POST `
+    -ContentType "application/json" `
+    -Body $body
+```
+
+You can send the same request to ports `8082` and `8083` to evaluate traffic through different gateway instances.
+
+**Note:** `ALLOWED` and `REJECTED` are traffic-decision outcomes. A rejected decision can still be returned with HTTP 200 because the evaluation itself completed successfully.
+
+### 7. Explore observability
+
+| Component | URL |
+|---|---|
+| Gateway 1 | http://localhost:8081 |
+| Gateway 2 | http://localhost:8082 |
+| Gateway 3 | http://localhost:8083 |
+| Prometheus | http://localhost:9090 |
+| Grafana | http://localhost:3000 |
+| Jaeger | http://localhost:16686 |
+
+For detailed setup instructions, environment variables, configuration, and API examples, refer to the [Getting Started Guide](docs/getting-started/installation.md).
+
+### 8. Stop the environment
 
 ```bash
 docker compose down
 ```
-
-For detailed setup instructions, environment variables, configuration, and API examples, refer to the [Getting Started Guide](docs/getting-started/installation.md).
-
 ---
 
 ## 🌐 API
@@ -453,9 +510,36 @@ If you would like to contribute:
 
 ---
 
-## 📄 License
+## Project Scope and Limitations
 
-This repository does not currently declare a finalized open-source license.
+Distributed Traffic Control is currently a traffic-decision service, not a reverse proxy or transparent API gateway. Applications must call its evaluation API and enforce the returned decision themselves.
 
-A `LICENSE` file should be added before the project is published for external reuse.
+Current limitations:
 
+- Redis is required for distributed coordination.
+- The local Docker Compose environment uses a single Redis instance.
+- Redis high availability and automatic failover have not been validated.
+- Expired leases are reclaimed during subsequent allocation attempts; there is no background reclamation worker.
+- Automatic lease renewal scheduling is not implemented.
+- Multi-gateway throughput does not currently demonstrate linear scaling.
+
+See the [Failure Handling](docs/architecture/failure-handling.md) and [Benchmark and Validation](docs/benchmarks/benchmark-and-validation.md) documentation for details.
+
+## Roadmap
+
+| Version | Focus |
+|---|---|
+| v1.0.0 | Initial release |
+| v1.1.0 | Core correctness, concurrency, and performance hardening |
+| v1.2.0 | Multiple rate-limiting algorithms |
+| v1.3.0 | Advanced hierarchical policies |
+| v1.4.0 | Resilience and distributed failure handling |
+| v1.5.0 | Dynamic policy management |
+| v1.6.0 | Spring Boot integration and developer experience |
+| v1.7.0 | Advanced observability |
+| v2.0.0 | Mature platform architecture and production scalability |
+
+See the [full documentation](https://yashdotdev13.github.io/distributed-traffic-control/) for architecture, setup, operations, and contribution guidance.
+## License
+
+Distributed Traffic Control is licensed under the [Apache License 2.0](LICENSE).
