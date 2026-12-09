@@ -2,6 +2,7 @@ package com.yashdotdev.distributed_traffic_control.quota;
 
 import lombok.Getter;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -11,9 +12,11 @@ public class Quota {
     private final QuotaKey quotaKey;
     private long capacity;
     private long availableCapacity;
+    private long appliedRefillRate;
     private long consumedCapacity;
     private Instant lastRefilledAt;
     private Instant windowStartedAt;
+    private Duration appliedWindowDuration;
 
     public Quota(
             QuotaKey quotaKey,
@@ -64,6 +67,9 @@ public class Quota {
         return availableCapacity > 0;
     }
 
+    public boolean hasRefillRate(long refillRate) {
+        return appliedRefillRate == refillRate;
+    }
     public void consume() {
         if (!hasAvailableCapacity()) {
             throw new IllegalStateException(
@@ -105,11 +111,8 @@ public class Quota {
         }
 
         consumedCapacity = Math.max(0, consumedCapacity - tokens);
-        availableCapacity = capacity - consumedCapacity;
-
-        lastRefilledAt = Objects.requireNonNull(
-                refilledAt, "refilledAt must not be null"
-        );
+        availableCapacity = Math.max(0, capacity - consumedCapacity);
+        lastRefilledAt = Objects.requireNonNull(refilledAt, "refilledAt must not be null");
     }
 
     /**
@@ -122,5 +125,69 @@ public class Quota {
         this.windowStartedAt = Objects.requireNonNull(
                 windowStartedAt, "windowStartedAt must not be null"
         );
+    }
+
+    public void updateRefillRate(long newRefillRate, Instant updatedAt) {
+        if (newRefillRate <= 0) {
+            throw new IllegalArgumentException(
+                    "refillRate must be greater than zero"
+            );
+        }
+
+        Objects.requireNonNull(updatedAt, "updatedAt must not be null");
+
+        this.appliedRefillRate = newRefillRate;
+        this.lastRefilledAt = updatedAt;
+    }
+
+    public void transitionRefillRate(long newRefillRate, Instant updatedAt) {
+        if (newRefillRate <= 0) {
+            throw new IllegalArgumentException(
+                    "refillRate must be greater than zero"
+            );
+        }
+
+        Objects.requireNonNull(updatedAt, "updatedAt must not be null");
+
+        if (updatedAt.isBefore(lastRefilledAt)) {
+            throw new IllegalArgumentException(
+                    "updatedAt must not be before lastRefilledAt"
+            );
+        }
+
+        long elapsedSeconds =
+                Duration.between(lastRefilledAt, updatedAt).getSeconds();
+
+        if (elapsedSeconds > 0) {
+            long tokensToAdd = elapsedSeconds * appliedRefillRate;
+            refill(tokensToAdd, updatedAt);
+        }
+
+        this.appliedRefillRate = newRefillRate;
+        this.lastRefilledAt = updatedAt;
+    }
+
+    public boolean hasWindowDuration(Duration windowDuration) {
+        return Objects.equals(appliedWindowDuration, windowDuration);
+    }
+
+    public void updateWindowDuration(Duration newWindowDuration, Instant updatedAt) {
+        Objects.requireNonNull(newWindowDuration, "windowDuration must not be null");
+        Objects.requireNonNull(updatedAt, "updatedAt must not be null");
+
+        if (newWindowDuration.isZero() || newWindowDuration.isNegative()) {
+            throw new IllegalArgumentException(
+                    "windowDuration must be greater than zero"
+            );
+        }
+
+        if (updatedAt.isBefore(windowStartedAt)) {
+            throw new IllegalArgumentException(
+                    "updatedAt must not be before windowStartedAt"
+            );
+        }
+
+        this.appliedWindowDuration = newWindowDuration;
+        this.windowStartedAt = updatedAt;
     }
 }

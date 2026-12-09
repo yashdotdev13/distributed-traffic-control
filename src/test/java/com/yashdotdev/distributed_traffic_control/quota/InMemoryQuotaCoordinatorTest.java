@@ -106,6 +106,217 @@ class InMemoryQuotaCoordinatorTest {
         assertEquals(0, afterOldRequestExpires.getRemainingCapacity());
     }
 
+
+    @Test
+    void shouldApplyIncreasedCapacityToExistingQuota() {
+        MutableClock clock = new MutableClock(START_TIME);
+        InMemoryQuotaCoordinator coordinator = new InMemoryQuotaCoordinator(clock);
+        QuotaKey quotaKey = createQuotaKey("dynamic-capacity-policy");
+
+        TrafficPolicy initialPolicy = new TrafficPolicy(
+                "dynamic-capacity-policy",
+                "Dynamic Capacity Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                3,
+                1,
+                START_TIME
+        );
+
+        coordinator.tryConsume(quotaKey, initialPolicy);
+        coordinator.tryConsume(quotaKey, initialPolicy);
+
+        TrafficPolicy updatedPolicy = new TrafficPolicy(
+                "dynamic-capacity-policy",
+                "Dynamic Capacity Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                5,
+                1,
+                START_TIME
+        );
+
+        QuotaConsumptionResult result =
+                coordinator.tryConsume(quotaKey, updatedPolicy);
+
+        assertTrue(result.isConsumed());
+        assertEquals(2, result.getRemainingCapacity());
+    }
+
+    @Test
+    void shouldNotGrantAdditionalCapacityWhenPolicyCapacityDecreases() {
+        MutableClock clock = new MutableClock(START_TIME);
+        InMemoryQuotaCoordinator coordinator = new InMemoryQuotaCoordinator(clock);
+        QuotaKey quotaKey = createQuotaKey("reduced-capacity-policy");
+
+        TrafficPolicy initialPolicy = new TrafficPolicy(
+                "reduced-capacity-policy",
+                "Reduced Capacity Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                5,
+                1,
+                START_TIME
+        );
+
+        for (int i = 0; i < 4; i++) {
+            assertTrue(coordinator.tryConsume(quotaKey, initialPolicy).isConsumed());
+        }
+
+        TrafficPolicy updatedPolicy = new TrafficPolicy(
+                "reduced-capacity-policy",
+                "Reduced Capacity Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                2,
+                1,
+                START_TIME
+        );
+
+        QuotaConsumptionResult result =
+                coordinator.tryConsume(quotaKey, updatedPolicy);
+
+        assertFalse(result.isConsumed());
+        assertEquals(0, result.getRemainingCapacity());
+    }
+
+
+    @Test
+    void shouldApplyNewRefillRateOnlyAfterPolicyUpdate() {
+        MutableClock clock = new MutableClock(START_TIME);
+        InMemoryQuotaCoordinator coordinator = new InMemoryQuotaCoordinator(clock);
+        QuotaKey quotaKey = createQuotaKey("refill-rate-policy");
+
+        TrafficPolicy initialPolicy = new TrafficPolicy(
+                "refill-rate-policy",
+                "Refill Rate Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                2,
+                START_TIME
+        );
+
+        // Consume 80 tokens, leaving 20.
+        for (int i = 0; i < 80; i++) {
+            coordinator.tryConsume(quotaKey, initialPolicy);
+        }
+
+        // Five seconds at the old rate: 5 * 2 = 10 tokens.
+        clock.advanceSeconds(5);
+
+        TrafficPolicy updatedPolicy = new TrafficPolicy(
+                "refill-rate-policy",
+                "Refill Rate Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                START_TIME
+        );
+
+        // 20 + 10 - 1 = 29.
+        QuotaConsumptionResult updateResult =
+                coordinator.tryConsume(quotaKey, updatedPolicy);
+
+        assertTrue(updateResult.isConsumed());
+        assertEquals(29, updateResult.getRemainingCapacity());
+
+        // Two seconds at the new rate: 2 * 10 = 20 tokens.
+        clock.advanceSeconds(2);
+
+        // 29 + 20 - 1 = 48.
+        QuotaConsumptionResult nextResult =
+                coordinator.tryConsume(quotaKey, updatedPolicy);
+
+        assertTrue(nextResult.isConsumed());
+        assertEquals(48, nextResult.getRemainingCapacity());
+    }
+
+
+    @Test
+    void shouldPreserveConsumptionWhenFixedWindowDurationChanges() {
+        MutableClock clock = new MutableClock(START_TIME);
+        InMemoryQuotaCoordinator coordinator = new InMemoryQuotaCoordinator(clock);
+        QuotaKey quotaKey = createQuotaKey("dynamic-window-policy");
+
+        TrafficPolicy initialPolicy = new TrafficPolicy(
+                "dynamic-window-policy",
+                "Dynamic Window Policy",
+                TrafficPolicyType.FIXED_WINDOW,
+                PolicyStatus.ACTIVE,
+                5,
+                1,
+                Duration.ofMinutes(1),
+                START_TIME
+        );
+
+        // Consume 3 out of 5 requests.
+        for (int i = 0; i < 3; i++) {
+            assertTrue(coordinator.tryConsume(quotaKey, initialPolicy).isConsumed());
+        }
+
+        TrafficPolicy updatedPolicy = new TrafficPolicy(
+                "dynamic-window-policy",
+                "Dynamic Window Policy",
+                TrafficPolicyType.FIXED_WINDOW,
+                PolicyStatus.ACTIVE,
+                5,
+                1,
+                Duration.ofMinutes(2),
+                START_TIME
+        );
+
+        QuotaConsumptionResult result =
+                coordinator.tryConsume(quotaKey, updatedPolicy);
+
+        assertTrue(result.isConsumed());
+        assertEquals(1, result.getRemainingCapacity());
+    }
+
+    @Test
+    void shouldResetExpiredOldWindowBeforeApplyingNewDuration() {
+        MutableClock clock = new MutableClock(START_TIME);
+        InMemoryQuotaCoordinator coordinator = new InMemoryQuotaCoordinator(clock);
+        QuotaKey quotaKey = createQuotaKey("expired-window-policy");
+
+        TrafficPolicy initialPolicy = new TrafficPolicy(
+                "expired-window-policy",
+                "Expired Window Policy",
+                TrafficPolicyType.FIXED_WINDOW,
+                PolicyStatus.ACTIVE,
+                5,
+                1,
+                Duration.ofMinutes(1),
+                START_TIME
+        );
+
+        // Consume 3 requests.
+        for (int i = 0; i < 3; i++) {
+            assertTrue(coordinator.tryConsume(quotaKey, initialPolicy).isConsumed());
+        }
+
+        // Old one-minute window has expired.
+        clock.advanceSeconds(61);
+
+        TrafficPolicy updatedPolicy = new TrafficPolicy(
+                "expired-window-policy",
+                "Expired Window Policy",
+                TrafficPolicyType.FIXED_WINDOW,
+                PolicyStatus.ACTIVE,
+                5,
+                1,
+                Duration.ofMinutes(2),
+                START_TIME
+        );
+
+        QuotaConsumptionResult result =
+                coordinator.tryConsume(quotaKey, updatedPolicy);
+
+        assertTrue(result.isConsumed());
+        assertEquals(4, result.getRemainingCapacity());
+    }
+
     private QuotaKey createQuotaKey(String policyId) {
         return new QuotaKey(policyId, new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders");
     }
