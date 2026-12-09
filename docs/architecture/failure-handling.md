@@ -270,9 +270,11 @@ The allocator checks whether a locally tracked lease can still be consumed.
 
 If the lease is stale:
 
-1. Remove it from the local lease store.
-2. Attempt to release it through the coordinator.
+1. Remove the stale lease entry from the local lease store.
+2. Do not attempt to release the lease when it has already expired.
 3. Request a replacement lease when needed.
+
+For an active but incompatible lease, the allocator first attempts to release it through the coordinator. If release fails, the existing local entry is retained and replacement allocation is not attempted.
 
 The Redis acquisition script also checks the expiration registry and reclaims expired leases.
 

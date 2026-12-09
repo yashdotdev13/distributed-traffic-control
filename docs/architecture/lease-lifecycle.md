@@ -116,32 +116,52 @@ sequenceDiagram
 
     T->>A: allocate(policy, quotaKey)
     A->>A: Check shutdown state
+    A->>A: Read current time
+    A->>A: Determine allocation capacity
     A->>S: find(quotaKey)
 
-    alt Existing lease is usable
+    alt Existing lease is active and compatible
         S-->>A: Existing lease
         A-->>T: Existing lease
-    else Lease missing or stale
-        opt Stale lease exists
-            A->>S: remove(quotaKey)
-            A->>C: releaseLease(staleLease)
-            C->>R: Execute release operation
-            R-->>C: Release result
-        end
 
-        A->>A: Determine allocation capacity
-        A->>C: acquireLease(quotaKey, nodeId, capacity, duration)
+    else Existing lease is expired
+        S-->>A: Expired lease
+        A->>S: remove(quotaKey)
+        Note over A: No release attempted for expired lease
+        A->>C: acquireLease(...)
         C->>R: Execute atomic acquisition script
         R-->>C: Acquisition result
+        C-->>A: Lease result
 
-        alt Capacity acquired
-            C-->>A: New QuotaLease
-            A->>S: save(lease)
-            A-->>T: Lease
-        else Capacity unavailable
-            C-->>A: Empty result
+    else Existing lease is active but incompatible
+        S-->>A: Existing lease
+        A->>C: releaseLease(existingLease)
+        C->>R: Execute release operation
+        R-->>C: Release result
+
+        alt Release succeeds
+            A->>S: remove(quotaKey)
+            A->>C: acquireLease(...)
+            C->>R: Execute atomic acquisition script
+            R-->>C: Acquisition result
+            C-->>A: Lease result
+
+        else Release fails
+            Note over A: Retain existing local lease
             A-->>T: Empty result
         end
+
+    else No existing lease
+        S-->>A: Empty result
+        A->>C: acquireLease(...)
+        C->>R: Execute atomic acquisition script
+        R-->>C: Acquisition result
+        C-->>A: Lease result
+    end
+
+    opt New lease acquired
+        A->>S: save(lease)
+        A-->>T: Lease
     end
 ```
 
