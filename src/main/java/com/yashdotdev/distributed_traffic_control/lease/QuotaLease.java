@@ -58,4 +58,13 @@ public class QuotaLease {
         }
         expiresAt = expiresAt.plus(extension);
     }
+    public void updateExpiry(Instant newExpiresAt) {
+        Objects.requireNonNull(newExpiresAt, "newExpiresAt must not be null");
+
+        if (!newExpiresAt.isAfter(issuedAt)) {
+            throw new IllegalArgumentException(
+                    "newExpiresAt must be after issuedAt");
+        }
+        this.expiresAt = newExpiresAt;
+    }
 }

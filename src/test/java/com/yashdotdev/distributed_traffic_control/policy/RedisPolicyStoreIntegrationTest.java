@@ -1,5 +1,6 @@
 package com.yashdotdev.distributed_traffic_control.policy;
 
+import com.yashdotdev.distributed_traffic_control.config.RedisKeyBuilder;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubject;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubjectType;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,12 +23,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest
 class RedisPolicyStoreIntegrationTest {
 
-    private static final String DEFAULT_POLICY_KEY =
-            "traffic-control:policies:default";
-
-    private static final String RESOURCE_INDEX_KEY =
-            "traffic-control:policies:resources";
-
     @Container
     static final GenericContainer<?> REDIS =
             new GenericContainer<>("redis:7-alpine")
@@ -35,6 +30,9 @@ class RedisPolicyStoreIntegrationTest {
 
     @Autowired
     private StringRedisTemplate redisTemplate;
+
+    @Autowired
+    private RedisKeyBuilder redisKeyBuilder;
 
     @DynamicPropertySource
     static void redisProperties(DynamicPropertyRegistry registry) {
@@ -47,15 +45,21 @@ class RedisPolicyStoreIntegrationTest {
 
     @BeforeEach
     void cleanRedis() {
-        redisTemplate.delete(DEFAULT_POLICY_KEY);
-        redisTemplate.delete(RESOURCE_INDEX_KEY);
+        redisTemplate.delete(redisKeyBuilder.defaultPolicyKey());
+        redisTemplate.delete(redisKeyBuilder.resourceIndexKey());
 
-        var keys = redisTemplate.keys("traffic-control:policies:resource:*");
+        var keys = redisTemplate.keys(
+                redisKeyBuilder.getNamespace() + ":policies:resource:*"
+        );
+
         if (keys != null && !keys.isEmpty()) {
             redisTemplate.delete(keys);
         }
 
-        keys = redisTemplate.keys("traffic-control:policies:subject:*");
+        keys = redisTemplate.keys(
+                redisKeyBuilder.getNamespace() + ":policies:subject:*"
+        );
+
         if (keys != null && !keys.isEmpty()) {
             redisTemplate.delete(keys);
         }
@@ -63,8 +67,8 @@ class RedisPolicyStoreIntegrationTest {
 
     @Test
     void shouldPersistResourcePolicyAcrossStoreInstances() {
-        RedisPolicyStore firstStore = new RedisPolicyStore(redisTemplate);
-        RedisPolicyStore secondStore = new RedisPolicyStore(redisTemplate);
+        RedisPolicyStore firstStore = new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+        RedisPolicyStore secondStore = new RedisPolicyStore(redisTemplate, redisKeyBuilder);
 
         String resource = "/api/orders/" + UUID.randomUUID();
 
@@ -97,8 +101,8 @@ class RedisPolicyStoreIntegrationTest {
 
     @Test
     void shouldPersistDefaultPolicyAcrossStoreInstances() {
-        RedisPolicyStore firstStore = new RedisPolicyStore(redisTemplate);
-        RedisPolicyStore secondStore = new RedisPolicyStore(redisTemplate);
+        RedisPolicyStore firstStore = new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+        RedisPolicyStore secondStore = new RedisPolicyStore(redisTemplate, redisKeyBuilder);
 
         TrafficPolicy policy = new TrafficPolicy(
                 "default-" + UUID.randomUUID(),
@@ -129,7 +133,7 @@ class RedisPolicyStoreIntegrationTest {
 
     @Test
     void shouldPreserveExistingDefaultPolicyDuringInitialization() {
-        RedisPolicyStore store = new RedisPolicyStore(redisTemplate);
+        RedisPolicyStore store = new RedisPolicyStore(redisTemplate, redisKeyBuilder);
 
         TrafficPolicy existingPolicy = new TrafficPolicy(
                 "existing-" + UUID.randomUUID(),
@@ -175,8 +179,8 @@ class RedisPolicyStoreIntegrationTest {
 
     @Test
     void shouldPersistSubjectSpecificPolicyAcrossStoreInstances() {
-        RedisPolicyStore firstStore = new RedisPolicyStore(redisTemplate);
-        RedisPolicyStore secondStore = new RedisPolicyStore(redisTemplate);
+        RedisPolicyStore firstStore = new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+        RedisPolicyStore secondStore = new RedisPolicyStore(redisTemplate, redisKeyBuilder);
 
         TrafficSubject originalSubject = new TrafficSubject(
                 "user-" + UUID.randomUUID(),
@@ -216,7 +220,7 @@ class RedisPolicyStoreIntegrationTest {
 
     @Test
     void shouldListRegisteredResourcePolicies() {
-        RedisPolicyStore store = new RedisPolicyStore(redisTemplate);
+        RedisPolicyStore store = new RedisPolicyStore(redisTemplate, redisKeyBuilder);
 
         String resource = "/api/products/" + UUID.randomUUID();
 
@@ -242,5 +246,51 @@ class RedisPolicyStoreIntegrationTest {
 
         assertEquals(resource, registration.resource());
         assertEquals(policy.getPolicyId(), registration.policy().getPolicyId());
+    }
+
+    @Test
+    void shouldIsolatePoliciesUsingConfiguredRedisNamespace() {
+        RedisKeyBuilder customKeyBuilder =
+                new RedisKeyBuilder("integration-test");
+
+        RedisPolicyStore customStore =
+                new RedisPolicyStore(redisTemplate, customKeyBuilder);
+
+        RedisPolicyStore defaultStore =
+                new RedisPolicyStore(
+                        redisTemplate,
+                        new RedisKeyBuilder("traffic-control")
+                );
+
+        String resource = "/api/namespace-test";
+
+        TrafficPolicy policy = new TrafficPolicy(
+                "namespace-policy-" + UUID.randomUUID(),
+                "Namespace Isolation Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                Instant.parse("2026-01-01T10:00:00Z")
+        );
+
+        customStore.registerPolicy(resource, policy);
+
+        String customRedisKey =
+                customKeyBuilder.resourcePolicyKey(resource);
+
+        assertTrue(Boolean.TRUE.equals(
+                redisTemplate.hasKey(customRedisKey)
+        ));
+
+        assertTrue(customStore.findPolicy(resource).isPresent());
+
+        assertTrue(defaultStore.findPolicy(resource).isEmpty());
+
+        customStore.removePolicy(resource);
+
+        assertFalse(Boolean.TRUE.equals(
+                redisTemplate.hasKey(customRedisKey)
+        ));
     }
 }

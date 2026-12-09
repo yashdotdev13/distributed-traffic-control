@@ -91,16 +91,20 @@ Lease allocation is performed by `InMemoryCapacityAllocator.allocate()`.
 
 The allocator synchronizes lifecycle operations using a `lifecycleLock`.
 
+
 The allocation process is:
 
 1. Check whether the allocator is shutting down. If so, return an empty result.
 2. Read the current time from the configured `Clock`.
-3. Look for an existing lease for the requested `QuotaKey`.
-4. If the existing lease is still usable, reuse it.
-5. If the existing lease is stale or expired, remove it locally and attempt to release it through the coordinator.
-6. Determine the requested allocation size using the configured `AllocationStrategy`.
-7. Request a new lease from `LeaseCoordinator`.
-8. Save the newly acquired lease in the local store.
+3. Determine the requested allocation size using the configured `AllocationStrategy`.
+4. Look for an existing lease for the requested `QuotaKey`.
+5. If the existing lease has expired, remove the stale local entry without attempting to release it.
+6. If the existing lease is active, has remaining capacity, and matches the required allocation capacity and configured node, reuse it.
+7. If the existing lease is active but incompatible, attempt to release it through the coordinator.
+8. If releasing an incompatible lease fails, retain the local entry and do not acquire a replacement.
+9. Request a new lease from `LeaseCoordinator`.
+10. Save the newly acquired lease in the local store.
+
 
 ```mermaid
 sequenceDiagram
@@ -238,7 +242,7 @@ The operation returns a result indicating whether the lease was released.
 
 The current allocator releases leases in three main situations:
 
-- A locally tracked lease is stale or expired and must be replaced.
+- An active but incompatible lease is successfully released before replacement.
 - Consumption fails.
 - Consumption succeeds but exhausts the lease.
 

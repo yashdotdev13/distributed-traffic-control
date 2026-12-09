@@ -514,6 +514,141 @@ class InMemoryLeaseCoordinatorTest {
         assertEquals(globalCapacity / requestedCapacityPerNode, successfulLeases);
     }
 
+    @Test
+    void shouldReclaimUnusedCapacityWhenExpiredLeaseIsReleased() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-08-28T10:00:00Z"));
+        InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
+        QuotaKey quotaKey = createQuotaKey();
+
+        leaseCoordinator.registerCapacity(
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()),
+                100
+        );
+
+        QuotaLease lease = leaseCoordinator.acquireLease(
+                quotaKey, "node-1", 60, Duration.ofSeconds(30)
+        ).orElseThrow();
+
+        clock.advanceSeconds(31);
+
+        assertTrue(leaseCoordinator.releaseLease(lease));
+        assertFalse(leaseCoordinator.releaseLease(lease));
+
+        QuotaLease replacement = leaseCoordinator.acquireLease(
+                quotaKey, "node-2", 99, Duration.ofSeconds(30)
+        ).orElseThrow();
+
+        assertEquals(99, replacement.getAllocatedCapacity());
+    }
+
+    @Test
+    void shouldConserveCapacityWhenConsumptionRacesWithRelease() throws Exception {
+        Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
+        InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
+        QuotaKey quotaKey = createQuotaKey();
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+
+        leaseCoordinator.registerCapacity(capacityKey, 100);
+
+        Optional<QuotaLease> lease =
+                leaseCoordinator.acquireLease(quotaKey, "node-1", 100, Duration.ofSeconds(60));
+
+        assertTrue(lease.isPresent());
+
+        QuotaLease quotaLease = lease.get();
+
+        for (int i = 0; i < 50; i++) {
+            assertTrue(leaseCoordinator.tryConsume(quotaLease, "node-1", clock.instant()).isConsumed());
+        }
+
+        ExecutorService executorService = Executors.newFixedThreadPool(2);
+        CountDownLatch startLatch = new CountDownLatch(1);
+
+        try {
+            Future<LeaseConsumptionResult> consumptionFuture = executorService.submit(() -> {
+                startLatch.await();
+                return leaseCoordinator.tryConsume(quotaLease, "node-1", clock.instant());
+            });
+
+            Future<Boolean> releaseFuture = executorService.submit(() -> {
+                startLatch.await();
+                return leaseCoordinator.releaseLease(quotaLease);
+            });
+
+            startLatch.countDown();
+
+            LeaseConsumptionResult consumptionResult = consumptionFuture.get();
+            boolean released = releaseFuture.get();
+
+            assertTrue(released);
+
+            long expectedAvailableCapacity =
+                    consumptionResult.isConsumed() ? 49 : 50;
+
+            Optional<QuotaLease> replacementLease =
+                    leaseCoordinator.acquireLease(
+                            quotaKey, "node-2", expectedAvailableCapacity, Duration.ofSeconds(60));
+
+            assertTrue(replacementLease.isPresent());
+            assertEquals(expectedAvailableCapacity, replacementLease.get().getAllocatedCapacity());
+
+            assertFalse(leaseCoordinator.releaseLease(quotaLease));
+        }
+        finally {
+            executorService.shutdownNow();
+            assertTrue(executorService.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void shouldNotRenewLeaseAfterConcurrentRelease() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-08-28T10:00:00Z"));
+        InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
+        QuotaKey quotaKey = createQuotaKey();
+
+        leaseCoordinator.registerCapacity(
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
+
+        Optional<QuotaLease> lease =
+                leaseCoordinator.acquireLease(quotaKey, "node-1", 60, Duration.ofSeconds(30));
+
+        assertTrue(lease.isPresent());
+
+        QuotaLease quotaLease = lease.get();
+
+        ExecutorService executorService = Executors.newFixedThreadPool(2);
+        CountDownLatch startLatch = new CountDownLatch(1);
+
+        try {
+            Future<Boolean> renewalFuture = executorService.submit(() -> {
+                startLatch.await();
+                return leaseCoordinator.renewLease(
+                        quotaLease, "node-1", Duration.ofSeconds(30));
+            });
+
+            Future<Boolean> releaseFuture = executorService.submit(() -> {
+                startLatch.await();
+                return leaseCoordinator.releaseLease(quotaLease);
+            });
+
+            startLatch.countDown();
+
+            boolean renewed = renewalFuture.get();
+            boolean released = releaseFuture.get();
+
+            assertTrue(released);
+            assertFalse(leaseCoordinator.renewLease(
+                    quotaLease, "node-1", Duration.ofSeconds(30)));
+
+            assertTrue(renewed || released);
+        }
+        finally {
+            executorService.shutdownNow();
+            assertTrue(executorService.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
 
     private QuotaKey createQuotaKey() {
         return new QuotaKey("test-policy", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders");

@@ -19,23 +19,31 @@ public class TokenBucketAlgorithm implements TrafficControlAlgorithm {
 
     @Override
     public QuotaConsumptionResult tryConsume(Quota quota, TrafficPolicy policy) {
-        refillQuota(quota, policy.getRefillRate());
+        Instant now = clock.instant();
+
+        if (!quota.hasRefillRate(policy.getRefillRate())) {
+            quota.transitionRefillRate(policy.getRefillRate(), now);
+        } else {
+            refillQuota(quota, now);
+        }
 
         if (!quota.hasAvailableCapacity()) {
             return new QuotaConsumptionResult(false, quota.getAvailableCapacity());
         }
+
         quota.consume();
         return new QuotaConsumptionResult(true, quota.getAvailableCapacity());
     }
 
-    private void refillQuota(Quota quota, long refillRate) {
-        Instant now = clock.instant();
+    private void refillQuota(Quota quota, Instant now) {
+        long elapsedSeconds =
+                Duration.between(quota.getLastRefilledAt(), now).getSeconds();
 
-        long elapsedSeconds = Duration.between(quota.getLastRefilledAt(), now).getSeconds();
         if (elapsedSeconds <= 0) {
             return;
         }
-        long tokensToAdd = elapsedSeconds * refillRate;
+
+        long tokensToAdd = elapsedSeconds * quota.getAppliedRefillRate();
         quota.refill(tokensToAdd, now);
     }
 }
