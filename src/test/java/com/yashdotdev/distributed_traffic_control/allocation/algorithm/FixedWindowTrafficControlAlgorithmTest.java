@@ -16,6 +16,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -130,6 +136,47 @@ class FixedWindowTrafficControlAlgorithmTest {
 
         assertTrue(result.isConsumed());
         assertEquals(1, result.getRemainingCapacity());
+    }
+
+    @Test
+    void shouldNotExceedCapacityUnderConcurrentRequests() throws Exception {
+        int capacity = 10;
+        int requestCount = 100;
+
+        MutableClock clock = new MutableClock(START_TIME);
+        FixedWindowTrafficControlAlgorithm algorithm =
+                new FixedWindowTrafficControlAlgorithm(clock);
+
+        TrafficPolicy policy = createPolicy(capacity, Duration.ofMinutes(1));
+        Quota quota = createQuota(policy, capacity, START_TIME);
+
+        ExecutorService executor = Executors.newFixedThreadPool(20);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        List<Future<QuotaConsumptionResult>> futures = new ArrayList<>();
+
+        try {
+            for (int i = 0; i < requestCount; i++) {
+                futures.add(executor.submit(() -> {
+                    startLatch.await();
+                    return algorithm.tryConsume(quota, policy);
+                }));
+            }
+
+            startLatch.countDown();
+
+            long allowedRequests = 0;
+
+            for (Future<QuotaConsumptionResult> future : futures) {
+                if (future.get().isConsumed()) {
+                    allowedRequests++;
+                }
+            }
+
+            assertEquals(capacity, allowedRequests);
+            assertEquals(0, quota.getAvailableCapacity());
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private TrafficPolicy createPolicy(long capacity, Duration windowDuration) {
