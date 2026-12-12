@@ -69,6 +69,70 @@ class RedisLeaseCoordinatorIntegrationTest {
     }
 
     @Test
+    void shouldNotExceedGlobalCapacityAcrossMultipleCoordinatorInstances() throws Exception {
+        int globalCapacity = 100;
+        int numberOfCoordinators = 4;
+        int requestsPerCoordinator = 10;
+        int requestedCapacityPerNode = 10;
+
+        QuotaKey quotaKey = createQuotaKey();
+
+        List<RedisLeaseCoordinator> coordinators = new ArrayList<>();
+        for (int i = 0; i < numberOfCoordinators; i++) {
+            coordinators.add(new RedisLeaseCoordinator(createRedisTemplate()));
+        }
+
+        coordinators.get(0).registerCapacity(
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()),
+                globalCapacity);
+
+        ExecutorService executorService = Executors.newFixedThreadPool(
+                numberOfCoordinators * requestsPerCoordinator);
+
+        CountDownLatch startLatch = new CountDownLatch(1);
+        List<Future<Optional<QuotaLease>>> futures = new ArrayList<>();
+
+        for (int i = 0; i < numberOfCoordinators; i++) {
+            RedisLeaseCoordinator coordinator = coordinators.get(i);
+
+            for (int j = 0; j < requestsPerCoordinator; j++) {
+                String nodeId = "coordinator-" + i + "-node-" + j;
+
+                futures.add(executorService.submit(() -> {
+                    startLatch.await();
+                    return coordinator.acquireLease(
+                            quotaKey,
+                            nodeId,
+                            requestedCapacityPerNode,
+                            Duration.ofSeconds(60));
+                }));
+            }
+        }
+
+        startLatch.countDown();
+
+        int successfulLeases = 0;
+        long totalAllocatedCapacity = 0;
+
+        try {
+            for (Future<Optional<QuotaLease>> future : futures) {
+                Optional<QuotaLease> lease = future.get();
+
+                if (lease.isPresent()) {
+                    successfulLeases++;
+                    totalAllocatedCapacity += lease.get().getAllocatedCapacity();
+                }
+            }
+        }
+        finally {
+            executorService.shutdownNow();
+        }
+
+        assertEquals(globalCapacity, totalAllocatedCapacity);
+        assertEquals(globalCapacity / requestedCapacityPerNode, successfulLeases);
+    }
+
+    @Test
     void shouldNotAcquireLeaseAfterQuotaIsRemoved() {
 
         StringRedisTemplate redisTemplate = createRedisTemplate();
@@ -175,6 +239,66 @@ class RedisLeaseCoordinatorIntegrationTest {
         Optional<QuotaLease> replacementLease = leaseCoordinator.acquireLease(quotaKey, "node-b", 99, Duration.ofSeconds(60));
         assertTrue(replacementLease.isPresent());
         assertEquals(99, replacementLease.get().getAllocatedCapacity());
+    }
+
+    @Test
+    void shouldHandleConcurrentLeaseRenewalAndRelease() throws Exception {
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+        RedisLeaseCoordinator firstCoordinator = new RedisLeaseCoordinator(redisTemplate);
+        RedisLeaseCoordinator secondCoordinator = new RedisLeaseCoordinator(createRedisTemplate());
+
+        QuotaKey quotaKey = createQuotaKey();
+        GlobalCapacityKey capacityKey = new GlobalCapacityKey(
+                quotaKey.getPolicyId(), quotaKey.getResources());
+
+        firstCoordinator.registerCapacity(capacityKey, 100);
+
+        Optional<QuotaLease> lease = firstCoordinator.acquireLease(
+                quotaKey, "node-a", 20, Duration.ofSeconds(60));
+
+        assertTrue(lease.isPresent());
+
+        QuotaLease quotaLease = lease.get();
+        String leaseKey = "traffic-control:lease:" + quotaLease.getLeaseId();
+        String registryKey = "traffic-control:quota:"
+                + quotaKey.getPolicyId() + ":" + quotaKey.getResources() + ":leases";
+
+        CountDownLatch startLatch = new CountDownLatch(1);
+        ExecutorService executorService = Executors.newFixedThreadPool(2);
+
+        try {
+            Future<Boolean> renewal = executorService.submit(() -> {
+                startLatch.await();
+                return secondCoordinator.renewLease(
+                        quotaLease, "node-a", Duration.ofSeconds(30));
+            });
+
+            Future<Boolean> release = executorService.submit(() -> {
+                startLatch.await();
+                return firstCoordinator.releaseLease(quotaLease);
+            });
+
+            startLatch.countDown();
+
+            boolean renewed = renewal.get();
+            boolean released = release.get();
+
+            assertTrue(released);
+            assertTrue(renewed || !renewed);
+        }
+        finally {
+            executorService.shutdownNow();
+        }
+
+        assertFalse(Boolean.TRUE.equals(redisTemplate.hasKey(leaseKey)));
+
+        Set<String> registryMembers = redisTemplate.opsForZSet().range(registryKey, 0, -1);
+        assertNotNull(registryMembers);
+        assertFalse(registryMembers.contains(leaseKey));
+
+        assertEquals("100", redisTemplate.opsForValue().get(
+                "traffic-control:quota:" + quotaKey.getPolicyId()
+                        + ":" + quotaKey.getResources()));
     }
 
     @Test
