@@ -5,18 +5,30 @@ import com.yashdotdev.distributed_traffic_control.allocation.AllocationStrategy;
 import com.yashdotdev.distributed_traffic_control.allocation.AllocationStrategyConfiguration;
 import com.yashdotdev.distributed_traffic_control.allocation.CapacityAllocator;
 import com.yashdotdev.distributed_traffic_control.allocation.InMemoryCapacityAllocator;
+import com.yashdotdev.distributed_traffic_control.allocation.InMemoryTrafficControlAlgorithmResolver;
+import com.yashdotdev.distributed_traffic_control.allocation.TrafficControlAlgorithmResolver;
 import com.yashdotdev.distributed_traffic_control.lease.DistributedTokenBucket;
 import com.yashdotdev.distributed_traffic_control.lease.InMemoryLeaseStore;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseStore;
 import com.yashdotdev.distributed_traffic_control.lease.RedisLeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.monitoring.TrafficControlMetrics;
-import com.yashdotdev.distributed_traffic_control.policy.*;
+import com.yashdotdev.distributed_traffic_control.policy.PolicyProvider;
+import com.yashdotdev.distributed_traffic_control.policy.PolicyManagementService;
+import com.yashdotdev.distributed_traffic_control.policy.PolicyStatus;
+import com.yashdotdev.distributed_traffic_control.policy.PolicyStore;
+import com.yashdotdev.distributed_traffic_control.policy.DefaultPolicyManagementService;
+import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyStore;
+import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
+import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicyType;
 import com.yashdotdev.distributed_traffic_control.quota.InMemoryQuotaCoordinator;
 import com.yashdotdev.distributed_traffic_control.quota.QuotaCoordinator;
 import com.yashdotdev.distributed_traffic_control.traffic.DefaultTrafficControlService;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficControlService;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficDecisionEngine;
+import com.yashdotdev.distributed_traffic_control.traffic.algorithm.FixedWindowTrafficControlAlgorithm;
+import com.yashdotdev.distributed_traffic_control.traffic.algorithm.SlidingWindowTrafficControlAlgorithm;
+import com.yashdotdev.distributed_traffic_control.traffic.algorithm.TokenBucketTrafficControlAlgorithm;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
 
@@ -27,6 +39,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.time.Clock;
+import java.util.Map;
 
 @Configuration
 @Import(AllocationStrategyConfiguration.class)
@@ -40,7 +53,14 @@ public class TrafficControlConfiguration {
 
     @Bean
     public TrafficPolicy defaultTrafficPolicy(Clock clock) {
-        return new TrafficPolicy("default-policy", "Default Traffic Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 100, 10, clock.instant());
+        return new TrafficPolicy(
+                "default-policy",
+                "Default Traffic Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                clock.instant());
     }
 
     @Bean
@@ -51,8 +71,7 @@ public class TrafficControlConfiguration {
 
         RedisPolicyStore policyStore = new RedisPolicyStore(
                 redisTemplate,
-                redisKeyBuilder
-        );
+                redisKeyBuilder);
 
         policyStore.initializeDefaultPolicy(defaultTrafficPolicy);
 
@@ -64,10 +83,11 @@ public class TrafficControlConfiguration {
         return new DefaultPolicyManagementService(policyStore);
     }
 
-
     @Bean
-    public QuotaCoordinator quotaCoordinator(Clock clock) {
-        return new InMemoryQuotaCoordinator(clock);
+    public QuotaCoordinator quotaCoordinator(
+            Clock clock,
+            TrafficControlAlgorithmResolver algorithmResolver) {
+        return new InMemoryQuotaCoordinator(clock, algorithmResolver);
     }
 
     @Bean
@@ -89,8 +109,18 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
-    public CapacityAllocator capacityAllocator(LeaseCoordinator leaseCoordinator, AllocationStrategy allocationStrategy, AllocationProperties allocationProperties, LeaseStore leaseStore, Clock clock) {
-        return new InMemoryCapacityAllocator(leaseCoordinator, allocationStrategy, allocationProperties, leaseStore, clock);
+    public CapacityAllocator capacityAllocator(
+            LeaseCoordinator leaseCoordinator,
+            AllocationStrategy allocationStrategy,
+            AllocationProperties allocationProperties,
+            LeaseStore leaseStore,
+            Clock clock) {
+        return new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                allocationStrategy,
+                allocationProperties,
+                leaseStore,
+                clock);
     }
 
     @Bean
@@ -109,8 +139,10 @@ public class TrafficControlConfiguration {
                 observationRegistry,
                 distributedTokenBucket);
     }
+
     @Bean
-    public TrafficControlService trafficControlService(TrafficDecisionEngine trafficDecisionEngine) {
+    public TrafficControlService trafficControlService(
+            TrafficDecisionEngine trafficDecisionEngine) {
         return new DefaultTrafficControlService(trafficDecisionEngine);
     }
 
@@ -122,5 +154,32 @@ public class TrafficControlConfiguration {
     @Bean
     public RedisKeyBuilder redisKeyBuilder(RedisKeyProperties properties) {
         return new RedisKeyBuilder(properties);
+    }
+
+    @Bean
+    public TokenBucketTrafficControlAlgorithm tokenBucketTrafficControlAlgorithm(Clock clock) {
+        return new TokenBucketTrafficControlAlgorithm(clock);
+    }
+
+    @Bean
+    public FixedWindowTrafficControlAlgorithm fixedWindowTrafficControlAlgorithm(Clock clock) {
+        return new FixedWindowTrafficControlAlgorithm(clock);
+    }
+
+    @Bean
+    public SlidingWindowTrafficControlAlgorithm slidingWindowTrafficControlAlgorithm(Clock clock) {
+        return new SlidingWindowTrafficControlAlgorithm(clock);
+    }
+
+    @Bean
+    public TrafficControlAlgorithmResolver trafficControlAlgorithmResolver(
+            TokenBucketTrafficControlAlgorithm tokenBucketTrafficControlAlgorithm,
+            FixedWindowTrafficControlAlgorithm fixedWindowTrafficControlAlgorithm,
+            SlidingWindowTrafficControlAlgorithm slidingWindowTrafficControlAlgorithm) {
+
+        return new InMemoryTrafficControlAlgorithmResolver(Map.of(
+                TrafficPolicyType.TOKEN_BUCKET, tokenBucketTrafficControlAlgorithm,
+                TrafficPolicyType.FIXED_WINDOW, fixedWindowTrafficControlAlgorithm,
+                TrafficPolicyType.SLIDING_WINDOW, slidingWindowTrafficControlAlgorithm));
     }
 }
