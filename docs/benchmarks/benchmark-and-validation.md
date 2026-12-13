@@ -21,11 +21,11 @@ Each validation approach covers a different aspect of system behavior. Passing a
 
 ## 2. Automated test results
 
-The complete test suite was executed on December 7, 2026.
+The complete test suite was executed on December 13, 2026.
 
 | Result | Count |
 |---|---:|
-| Tests | 180 |
+| Tests | 229 |
 | Failures | 0 |
 | Errors | 0 |
 | Skipped | 0 |
@@ -58,7 +58,7 @@ The recorded `RedisLeaseCoordinatorIntegrationTest` execution completed with:
 
 | Result | Count |
 |---|---:|
-| Tests | 8 |
+| Tests | 33 |
 | Failures | 0 |
 | Errors | 0 |
 | Skipped | 0 |
@@ -82,8 +82,10 @@ The project uses k6 to evaluate request-processing behavior under concurrent loa
 
 Two deployment scenarios were measured:
 
-1. A single gateway instance.
-2. Three gateway instances operating behind a load balancer.
+1. **Single gateway:** Requests are sent to one gateway instance.
+2. **Three gateways:** Requests are distributed across three gateway instances using client-side round-robin selection in the k6 `distributed.js` script.
+
+The distributed benchmark selects a gateway URL for each request using the virtual user and iteration number. It does not route requests through an AWS Application Load Balancer.
 
 Both recorded runs used:
 
@@ -91,6 +93,9 @@ Both recorded runs used:
 - 30 seconds of test duration.
 
 The objective was to compare observed throughput and latency across the two deployment configurations.
+
+The AWS Application Load Balancer failure and recovery experiment is documented separately.
+
 
 ## 4. Benchmark results
 
@@ -328,11 +333,31 @@ The existing results provide useful evidence, but several areas require addition
 
 These are future validation activities, not completed experiments.
 
-## 11. Conclusion
+## 11. v1.2.0 release validation
+
+The following checks summarize the validation completed for the v1.2.0 release preparation.
+
+### Completed
+
+- [x] Full Maven verification: 229 tests passed.
+- [x] Redis lease integration tests: 33 tests passed.
+- [x] Zero test failures, errors, or skipped tests.
+- [x] Single-gateway and three-gateway benchmark documentation reviewed.
+- [x] Distributed benchmark configuration aligned to 10 virtual users and 30 seconds.
+- [x] MkDocs documentation built successfully with strict mode.
+- [x] Historical benchmark results retained without modification.
+- [x] Gateway failure and recovery experiment documented separately.
+
+### Remaining
+
+- [ ] Execute fresh k6 benchmarks using the updated scripts.
+- [ ] Review the final v1.2.0 release documentation.
+
+## 12. Conclusion
 
 The current validation demonstrates:
 
-- The complete automated test suite passed with 180 tests and no failures, errors, or skips in the recorded December 7, 2026 run.
+- The complete automated test suite passed with 229 tests and no failures, errors, or skips in the December 13, 2026 run.
 - The application completed the recorded single-gateway and three-gateway k6 benchmarks without HTTP failures.
 - Distributed lease allocation enforced the tested global capacity constraint.
 - The AWS gateway failure experiment demonstrated continued request handling by the remaining healthy gateway instances.
