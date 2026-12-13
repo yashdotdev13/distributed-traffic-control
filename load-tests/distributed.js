@@ -5,7 +5,7 @@ import { Counter, Rate } from 'k6/metrics';
 import { createSummaryHandler, SUMMARY_TREND_STATS } from './lib/summary.js';
 
 export const options = {
-    vus: 1,
+    vus: 10,
     duration: '30s',
     thresholds: {
         http_req_failed: ['rate<0.001'],

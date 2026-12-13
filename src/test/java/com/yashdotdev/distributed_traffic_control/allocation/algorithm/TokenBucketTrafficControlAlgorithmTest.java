@@ -113,6 +113,72 @@ class TokenBucketTrafficControlAlgorithmTest {
         assertEquals(6, result.getRemainingCapacity());
     }
 
+    @Test
+    void shouldNotRefillWhenClockMovesBackward() {
+        Instant start = Instant.parse("2026-09-02T10:00:00Z");
+        MutableClock clock = new MutableClock(start);
+
+        TokenBucketTrafficControlAlgorithm algorithm =
+                new TokenBucketTrafficControlAlgorithm(clock);
+
+        TrafficPolicy policy = mock(TrafficPolicy.class);
+        when(policy.getCapacity()).thenReturn(10L);
+        when(policy.getRefillRate()).thenReturn(2L);
+
+        Quota quota = new Quota(createQuotaKey(), 10, 0, start);
+
+        clock.setTime(start.minusSeconds(10));
+
+        QuotaConsumptionResult result = algorithm.tryConsume(quota, policy);
+
+        assertFalse(result.isConsumed());
+        assertEquals(0, result.getRemainingCapacity());
+    }
+
+    @Test
+    void shouldNotRefillUntilAFullSecondHasElapsed() {
+        Instant start = Instant.parse("2026-09-02T10:00:00Z");
+        MutableClock clock = new MutableClock(start);
+
+        TokenBucketTrafficControlAlgorithm algorithm =
+                new TokenBucketTrafficControlAlgorithm(clock);
+
+        TrafficPolicy policy = mock(TrafficPolicy.class);
+        when(policy.getCapacity()).thenReturn(10L);
+        when(policy.getRefillRate()).thenReturn(2L);
+
+        Quota quota = new Quota(createQuotaKey(), 10, 0, start);
+
+        clock.setTime(start.plusMillis(999));
+
+        QuotaConsumptionResult result = algorithm.tryConsume(quota, policy);
+
+        assertFalse(result.isConsumed());
+        assertEquals(0, result.getRemainingCapacity());
+    }
+
+    @Test
+    void shouldNotProduceNegativeCapacityWhenRefillCalculationOverflows() {
+        Instant start = Instant.parse("2026-09-02T10:00:00Z");
+        MutableClock clock = new MutableClock(start);
+
+        TokenBucketTrafficControlAlgorithm algorithm =
+                new TokenBucketTrafficControlAlgorithm(clock);
+
+        TrafficPolicy policy = mock(TrafficPolicy.class);
+        when(policy.getCapacity()).thenReturn(10L);
+        when(policy.getRefillRate()).thenReturn(Long.MAX_VALUE);
+
+        Quota quota = new Quota(createQuotaKey(), 10, 0, start);
+
+        clock.advanceSeconds(2);
+
+        QuotaConsumptionResult result = algorithm.tryConsume(quota, policy);
+
+        assertTrue(result.isConsumed());
+        assertTrue(result.getRemainingCapacity() >= 0);
+        assertTrue(result.getRemainingCapacity() <= 10);
+    }
 
     private QuotaKey createQuotaKey() {
         return new QuotaKey("test-policy", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders");
@@ -138,6 +204,10 @@ class TokenBucketTrafficControlAlgorithmTest {
         @Override
         public Instant instant() {
             return currentTime;
+        }
+
+        public void setTime(Instant time) {
+            this.currentTime = time;
         }
 
         public void advanceSeconds(long seconds) {

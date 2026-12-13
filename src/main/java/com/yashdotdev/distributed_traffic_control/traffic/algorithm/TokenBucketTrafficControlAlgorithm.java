@@ -39,10 +39,18 @@ public class TokenBucketTrafficControlAlgorithm implements TrafficControlAlgorit
             return;
         }
 
-        long tokensToAdd = elapsedSeconds * policy.getRefillRate();
-        if (tokensToAdd <= 0) {
-            return;
+        long tokensToAdd;
+
+        try {
+            tokensToAdd = Math.multiplyExact(
+                    elapsedSeconds,
+                    policy.getRefillRate()
+            );
         }
+        catch (ArithmeticException exception) {
+            tokensToAdd = Long.MAX_VALUE;
+        }
+
         quota.refill(tokensToAdd, now);
     }
 }

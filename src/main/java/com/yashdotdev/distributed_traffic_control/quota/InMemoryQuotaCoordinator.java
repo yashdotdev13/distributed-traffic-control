@@ -1,7 +1,6 @@
 package com.yashdotdev.distributed_traffic_control.quota;
 
 import com.yashdotdev.distributed_traffic_control.allocation.InMemoryTrafficControlAlgorithmResolver;
-import com.yashdotdev.distributed_traffic_control.allocation.TokenBucketAlgorithm;
 import com.yashdotdev.distributed_traffic_control.allocation.TrafficControlAlgorithmResolver;
 import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
 import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicyType;
@@ -27,97 +26,77 @@ public class InMemoryQuotaCoordinator implements QuotaCoordinator {
         this(Clock.systemUTC());
     }
 
+    /**
+     * @deprecated Prefer injecting a configured algorithm resolver.
+     */
+    @Deprecated
     public InMemoryQuotaCoordinator(Clock clock) {
-
-        this.clock = clock;
-        TrafficControlAlgorithm tokenBucketAlgorithm = new TokenBucketTrafficControlAlgorithm(clock);
-        TrafficControlAlgorithm fixedWindowAlgorithm = new FixedWindowTrafficControlAlgorithm(clock);
-        TrafficControlAlgorithm slidingWindowAlgorithm = new SlidingWindowTrafficControlAlgorithm(clock);
-        this.algorithmResolver = new InMemoryTrafficControlAlgorithmResolver(Map.of(TrafficPolicyType.TOKEN_BUCKET, tokenBucketAlgorithm, TrafficPolicyType.FIXED_WINDOW, fixedWindowAlgorithm, TrafficPolicyType.SLIDING_WINDOW, slidingWindowAlgorithm));
+        this(clock, createDefaultResolver(clock));
     }
 
+    public InMemoryQuotaCoordinator(Clock clock, TrafficControlAlgorithmResolver algorithmResolver) {
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.algorithmResolver = Objects.requireNonNull(algorithmResolver, "algorithmResolver must not be null");
+    }
 
+    private static TrafficControlAlgorithmResolver createDefaultResolver(Clock clock) {
+        Objects.requireNonNull(clock, "clock must not be null");
+
+        TrafficControlAlgorithm tokenBucket = new TokenBucketTrafficControlAlgorithm(clock);
+        TrafficControlAlgorithm fixedWindow = new FixedWindowTrafficControlAlgorithm(clock);
+        TrafficControlAlgorithm slidingWindow = new SlidingWindowTrafficControlAlgorithm(clock);
+
+        return new InMemoryTrafficControlAlgorithmResolver(Map.of(TrafficPolicyType.TOKEN_BUCKET,
+                tokenBucket, TrafficPolicyType.FIXED_WINDOW, fixedWindow, TrafficPolicyType.SLIDING_WINDOW, slidingWindow));
+    }
 
     @Override
     public QuotaConsumptionResult tryConsume(QuotaKey quotaKey, TrafficPolicy policy) {
 
         String key = buildKey(quotaKey);
 
-        Quota quota = quotas.computeIfAbsent(
-                key,
-                ignored -> {
-                    Instant now = clock.instant();
-
-                    Quota newQuota = new Quota(
-                            quotaKey,
-                            policy.getCapacity(),
-                            policy.getCapacity(),
-                            now
-                    );
-
-                    newQuota.updateRefillRate(
-                            policy.getRefillRate(),
-                            now
-                    );
-
-                    if (policy.getType() == TrafficPolicyType.FIXED_WINDOW) {
-                        newQuota.updateWindowDuration(
-                                Objects.requireNonNull(
-                                        policy.getWindowDuration(),
-                                        "windowDuration must not be null for FIXED_WINDOW"
-                                ),
-                                now
-                        );
-                    }
-
-                    return newQuota;
-                }
-        );
+        Quota quota = quotas.computeIfAbsent(key, ignored -> {
+            Instant now = clock.instant();
+            Quota newQuota = new Quota(quotaKey, policy.getCapacity(), policy.getCapacity(), now);
+            newQuota.updateRefillRate(policy.getRefillRate(), now);
+            if (policy.getType() == TrafficPolicyType.FIXED_WINDOW) {
+                newQuota.updateWindowDuration(Objects.requireNonNull(policy.getWindowDuration(), "windowDuration must not be null for FIXED_WINDOW"), now);
+            }
+            return newQuota;
+        });
 
         synchronized (quota) {
             if (quota.getCapacity() != policy.getCapacity()) {
                 quota.updateCapacity(policy.getCapacity());
             }
-
             if (!quota.hasRefillRate(policy.getRefillRate())) {
-                quota.transitionRefillRate(
-                        policy.getRefillRate(),
-                        clock.instant()
-                );
+                quota.transitionRefillRate(policy.getRefillRate(), clock.instant());
             }
-
             if (policy.getType() == TrafficPolicyType.FIXED_WINDOW) {
-                Duration newWindowDuration = Objects.requireNonNull(
-                        policy.getWindowDuration(),
-                        "windowDuration must not be null for FIXED_WINDOW"
-                );
+                Duration newWindowDuration = Objects.requireNonNull(policy.getWindowDuration(),
+                        "windowDuration must not be null for FIXED_WINDOW");
 
                 if (!quota.hasWindowDuration(newWindowDuration)) {
                     Instant now = clock.instant();
                     Duration oldWindowDuration = quota.getAppliedWindowDuration();
 
                     // First respect expiration under the previous policy.
-                    if (oldWindowDuration != null
-                            && !now.isBefore(
-                            quota.getWindowStartedAt().plus(oldWindowDuration)
-                    )) {
+                    if (oldWindowDuration != null && !now.isBefore(quota.getWindowStartedAt().plus(oldWindowDuration))) {
                         quota.resetWindow(now);
                     }
-
                     // Apply the new duration from the policy-update boundary.
                     quota.updateWindowDuration(newWindowDuration, now);
                 }
             }
-
-            TrafficControlAlgorithm algorithm =
-                    algorithmResolver.resolve(policy.getType());
-
+            TrafficControlAlgorithm algorithm = algorithmResolver.resolve(policy.getType());
             return algorithm.tryConsume(quota, policy);
         }
     }
 
-
     private String buildKey(QuotaKey quotaKey) {
-        return String.join(":", quotaKey.getPolicyId(), quotaKey.getSubject().getType().name(), quotaKey.getSubject().getSubjectId(), quotaKey.getResources());
+        return String.join(":", quotaKey.getPolicyId(),
+                quotaKey.getSubject()
+                        .getType().name()
+                , quotaKey.getSubject().getSubjectId(), quotaKey.getResources());
     }
 }
