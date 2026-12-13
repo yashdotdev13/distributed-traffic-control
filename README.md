@@ -531,7 +531,7 @@ See the [Failure Handling](docs/architecture/failure-handling.md) and [Benchmark
 |---|---|
 | v1.0.0 | Initial release |
 | v1.1.0 | Core correctness, concurrency, and performance hardening |
-| v1.2.0 | Multiple rate-limiting algorithms |
+| v1.2.0 | Algorithm hardening, extensibility, distributed concurrency, and validation |
 | v1.3.0 | Advanced hierarchical policies |
 | v1.4.0 | Resilience and distributed failure handling |
 | v1.5.0 | Dynamic policy management |
