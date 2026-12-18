@@ -7,8 +7,10 @@ import com.yashdotdev.distributed_traffic_control.allocation.InMemoryCapacityAll
 import com.yashdotdev.distributed_traffic_control.lease.*;
 import com.yashdotdev.distributed_traffic_control.policy.*;
 import com.yashdotdev.distributed_traffic_control.quota.InMemoryQuotaCoordinator;
+import com.yashdotdev.distributed_traffic_control.quota.QuotaCoordinator;
 import com.yashdotdev.distributed_traffic_control.quota.QuotaKey;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.RedisConnectionFailureException;
 
 import java.time.*;
 import java.util.ArrayList;
@@ -450,6 +452,125 @@ class TrafficDecisionEngineTest {
 
         assertFalse(decision.isAllowed());
         assertEquals("Traffic policy is inactive", decision.getReason());
+    }
+
+    @Test
+    void shouldPropagateRedisConnectionFailureDuringPolicyLookup() {
+        RedisConnectionFailureException redisException =
+                new RedisConnectionFailureException("Redis is unavailable");
+
+        PolicyProvider failingProvider = new PolicyProvider() {
+            @Override
+            public Optional<TrafficPolicy> findPolicy(TrafficRequest request) {
+                throw redisException;
+            }
+
+            @Override
+            public List<TrafficPolicy> findPolicies(TrafficRequest request) {
+                throw redisException;
+            }
+        };
+
+        TrafficDecisionEngine engine = new TrafficDecisionEngine(
+                failingProvider,
+                null,
+                null);
+
+        TrafficRequest request = new TrafficRequest(
+                "request-redis-failure",
+                new TrafficSubject("user-123", TrafficSubjectType.USER),
+                "/api/orders",
+                Instant.now());
+
+        RedisConnectionFailureException thrown = assertThrows(
+                RedisConnectionFailureException.class,
+                () -> engine.evaluate(request));
+
+        assertSame(redisException, thrown);
+    }
+
+    @Test
+    void shouldPropagateRedisConnectionFailureDuringTokenConsumption() {
+        TrafficPolicy policy = new TrafficPolicy(
+                "redis-failure-policy",
+                "Redis Failure Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                Instant.now());
+
+        RedisConnectionFailureException redisException =
+                new RedisConnectionFailureException("Redis is unavailable");
+
+        DistributedTokenBucket failingTokenBucket =
+                new DistributedTokenBucket() {
+                    @Override
+                    public long tryConsume(
+                            GlobalCapacityKey capacityKey,
+                            long capacity,
+                            long refillRate,
+                            Instant currentTime) {
+                        throw redisException;
+                    }
+                };
+
+        TrafficDecisionEngine engine = new TrafficDecisionEngine(
+                new InMemoryPolicyProvider(policy),
+                new InMemoryQuotaCoordinator(),
+                null,
+                null,
+                null,
+                failingTokenBucket);
+
+        TrafficRequest request = new TrafficRequest(
+                "request-redis-failure",
+                new TrafficSubject("user-123", TrafficSubjectType.USER),
+                "/api/orders",
+                Instant.now());
+
+        RedisConnectionFailureException thrown = assertThrows(
+                RedisConnectionFailureException.class,
+                () -> engine.evaluate(request));
+
+        assertSame(redisException, thrown);
+    }
+
+    @Test
+    void shouldPropagateRedisConnectionFailureDuringQuotaConsumption() {
+        TrafficPolicy policy = new TrafficPolicy(
+                "redis-quota-failure-policy",
+                "Redis Quota Failure Policy",
+                TrafficPolicyType.FIXED_WINDOW,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                Duration.ofMinutes(1),
+                Instant.now());
+
+        RedisConnectionFailureException redisException =
+                new RedisConnectionFailureException("Redis is unavailable");
+
+        QuotaCoordinator failingQuotaCoordinator = (quotaKey, trafficPolicy) -> {
+            throw redisException;
+        };
+
+        TrafficDecisionEngine engine = new TrafficDecisionEngine(
+                new InMemoryPolicyProvider(policy),
+                failingQuotaCoordinator,
+                null);
+
+        TrafficRequest request = new TrafficRequest(
+                "request-quota-failure",
+                new TrafficSubject("user-123", TrafficSubjectType.USER),
+                "/api/orders",
+                Instant.now());
+
+        RedisConnectionFailureException thrown = assertThrows(
+                RedisConnectionFailureException.class,
+                () -> engine.evaluate(request));
+
+        assertSame(redisException, thrown);
     }
 
 
