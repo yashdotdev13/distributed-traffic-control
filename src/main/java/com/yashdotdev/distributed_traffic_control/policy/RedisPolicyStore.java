@@ -169,6 +169,40 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         return findDefaultPolicy();
     }
 
+    @Override
+    public void registerPolicy(PolicyScope scope, TrafficPolicy policy) {
+        Objects.requireNonNull(scope, "scope must not be null");
+        Objects.requireNonNull(policy, "policy must not be null");
+
+        String key = hierarchicalPolicyKey(scope);
+
+        redisTemplate.opsForValue().set(key, serialize(policy));
+    }
+
+    @Override
+    public Optional<TrafficPolicy> findPolicy(PolicyScope scope) {
+        Objects.requireNonNull(scope, "scope must not be null");
+
+        return readPolicy(hierarchicalPolicyKey(scope));
+    }
+
+    @Override
+    public void removePolicy(PolicyScope scope) {
+        Objects.requireNonNull(scope, "scope must not be null");
+
+        redisTemplate.delete(hierarchicalPolicyKey(scope));
+    }
+
+    private String hierarchicalPolicyKey(PolicyScope scope) {
+        return switch (scope.level()) {
+            case GLOBAL -> redisKeyBuilder.globalPolicyKey();
+            case TENANT -> redisKeyBuilder.tenantPolicyKey(scope.identifier());
+            case USER, RESOURCE -> throw new UnsupportedOperationException(
+                    "Policy level is not supported yet: " + scope.level()
+            );
+        };
+    }
+
     private Optional<TrafficPolicy> readPolicy(String key) {
         String value = redisTemplate.opsForValue().get(key);
 

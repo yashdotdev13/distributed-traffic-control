@@ -47,6 +47,15 @@ class RedisPolicyStoreIntegrationTest {
     void cleanRedis() {
         redisTemplate.delete(redisKeyBuilder.defaultPolicyKey());
         redisTemplate.delete(redisKeyBuilder.resourceIndexKey());
+        redisTemplate.delete(redisKeyBuilder.globalPolicyKey());
+
+        var tenantKeys = redisTemplate.keys(
+                redisKeyBuilder.getNamespace() + ":policies:tenant:*"
+        );
+
+        if (tenantKeys != null && !tenantKeys.isEmpty()) {
+            redisTemplate.delete(tenantKeys);
+        }
 
         var keys = redisTemplate.keys(
                 redisKeyBuilder.getNamespace() + ":policies:resource:*"
@@ -292,5 +301,110 @@ class RedisPolicyStoreIntegrationTest {
         assertFalse(Boolean.TRUE.equals(
                 redisTemplate.hasKey(customRedisKey)
         ));
+    }
+
+    @Test
+    void shouldPersistGlobalPolicyAcrossStoreInstances() {
+        RedisPolicyStore firstStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+        RedisPolicyStore secondStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        TrafficPolicy policy = new TrafficPolicy(
+                "global-" + UUID.randomUUID(),
+                "Global Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                1000,
+                100,
+                Instant.now()
+        );
+
+        firstStore.registerPolicy(PolicyScope.global(), policy);
+
+        TrafficPolicy storedPolicy = secondStore
+                .findPolicy(PolicyScope.global())
+                .orElseThrow();
+
+        assertEquals(policy.getPolicyId(), storedPolicy.getPolicyId());
+        assertEquals(policy.getCapacity(), storedPolicy.getCapacity());
+    }
+
+    @Test
+    void shouldPersistTenantPolicyAcrossStoreInstances() {
+        RedisPolicyStore firstStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+        RedisPolicyStore secondStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        String tenantId = "tenant-" + UUID.randomUUID();
+
+        TrafficPolicy policy = new TrafficPolicy(
+                "tenant-policy-" + UUID.randomUUID(),
+                "Tenant Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                500,
+                50,
+                Instant.now()
+        );
+
+        PolicyScope scope = PolicyScope.tenant(tenantId);
+
+        firstStore.registerPolicy(scope, policy);
+
+        TrafficPolicy storedPolicy = secondStore
+                .findPolicy(scope)
+                .orElseThrow();
+
+        assertEquals(policy.getPolicyId(), storedPolicy.getPolicyId());
+        assertEquals(policy.getCapacity(), storedPolicy.getCapacity());
+    }
+
+    @Test
+    void shouldIsolateAndRemoveTenantPolicies() {
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        PolicyScope tenantOne = PolicyScope.tenant("tenant-one");
+        PolicyScope tenantTwo = PolicyScope.tenant("tenant-two");
+
+        TrafficPolicy policyOne = new TrafficPolicy(
+                "policy-one",
+                "Tenant One Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                Instant.now()
+        );
+
+        TrafficPolicy policyTwo = new TrafficPolicy(
+                "policy-two",
+                "Tenant Two Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                200,
+                20,
+                Instant.now()
+        );
+
+        store.registerPolicy(tenantOne, policyOne);
+        store.registerPolicy(tenantTwo, policyTwo);
+
+        assertEquals(
+                "policy-one",
+                store.findPolicy(tenantOne).orElseThrow().getPolicyId()
+        );
+
+        assertEquals(
+                "policy-two",
+                store.findPolicy(tenantTwo).orElseThrow().getPolicyId()
+        );
+
+        store.removePolicy(tenantOne);
+
+        assertTrue(store.findPolicy(tenantOne).isEmpty());
+        assertTrue(store.findPolicy(tenantTwo).isPresent());
     }
 }
