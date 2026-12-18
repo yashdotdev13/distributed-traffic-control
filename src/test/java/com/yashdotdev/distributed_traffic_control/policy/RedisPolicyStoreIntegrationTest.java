@@ -643,6 +643,64 @@ class RedisPolicyStoreIntegrationTest {
     }
 
 
+    @Test
+    void shouldReturnAllPoliciesInPrecedenceOrder() {
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        String userId = "user-" + UUID.randomUUID();
+        String tenantId = "tenant-" + UUID.randomUUID();
+        String resource = "/api/precedence-test";
+
+        TrafficSubject subject =
+                new TrafficSubject(userId, TrafficSubjectType.USER);
+
+        store.registerPolicy(
+                subject, resource, createTestPolicy("subject-resource"));
+
+        store.registerPolicy(
+                PolicyScope.resource(resource),
+                createTestPolicy("hierarchical-resource"));
+
+        store.registerPolicy(
+                resource, createTestPolicy("legacy-resource"));
+
+        store.registerPolicy(
+                PolicyScope.user(userId),
+                createTestPolicy("user"));
+
+        store.registerPolicy(
+                PolicyScope.tenant(tenantId),
+                createTestPolicy("tenant"));
+
+        store.registerPolicy(
+                PolicyScope.global(),
+                createTestPolicy("global"));
+
+        TrafficRequest request = new TrafficRequest(
+                UUID.randomUUID().toString(),
+                subject,
+                tenantId,
+                resource,
+                Instant.now());
+
+        var policies = store.findPolicies(request);
+
+        assertEquals(
+                java.util.List.of(
+                        "subject-resource",
+                        "hierarchical-resource",
+                        "legacy-resource",
+                        "user",
+                        "tenant",
+                        "global"),
+                policies.stream()
+                        .map(TrafficPolicy::getPolicyId)
+                        .toList());
+    }
+
+
+
     private TrafficPolicy createTestPolicy(String policyId) {
         return new TrafficPolicy(
                 policyId,

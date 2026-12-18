@@ -198,35 +198,34 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
 
         List<TrafficPolicy> matchingPolicies = new ArrayList<>();
 
-        // Global policy
-        findPolicy(PolicyScope.global())
+        // 1. Legacy subject-resource policy
+        findPolicy(request.getSubject(), request.getResource())
                 .ifPresent(matchingPolicies::add);
 
-        // Tenant policy
-        if (request.getTenantId() != null) {
-            findPolicy(PolicyScope.tenant(request.getTenantId()))
-                    .ifPresent(matchingPolicies::add);
-        }
+        // 2. Hierarchical resource policy
+        findPolicy(PolicyScope.resource(request.getResource()))
+                .ifPresent(matchingPolicies::add);
 
-        // User policy
+        // 3. Legacy resource policy
+        findPolicy(request.getResource())
+                .ifPresent(matchingPolicies::add);
+
+        // 4. User policy
         if (request.getSubject().getType() == TrafficSubjectType.USER) {
             findPolicy(PolicyScope.user(request.getSubject().getSubjectId()))
                     .ifPresent(matchingPolicies::add);
         }
 
-        // Hierarchical resource policy
-        findPolicy(PolicyScope.resource(request.getResource()))
+        // 5. Tenant policy
+        if (request.getTenantId() != null) {
+            findPolicy(PolicyScope.tenant(request.getTenantId()))
+                    .ifPresent(matchingPolicies::add);
+        }
+
+        // 6. Global policy
+        findPolicy(PolicyScope.global())
                 .ifPresent(matchingPolicies::add);
 
-        // Legacy subject-resource policy
-        findPolicy(request.getSubject(), request.getResource())
-                .ifPresent(matchingPolicies::add);
-
-        // Legacy resource policy
-        findPolicy(request.getResource())
-                .ifPresent(matchingPolicies::add);
-
-        // Default policy is a fallback.
         if (matchingPolicies.isEmpty()) {
             findDefaultPolicy().ifPresent(matchingPolicies::add);
         }
