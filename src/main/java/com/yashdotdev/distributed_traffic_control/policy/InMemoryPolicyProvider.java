@@ -2,11 +2,9 @@ package com.yashdotdev.distributed_traffic_control.policy;
 
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficRequest;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubject;
+import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubjectType;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class InMemoryPolicyProvider implements PolicyProvider, PolicyStore {
@@ -135,6 +133,48 @@ public class InMemoryPolicyProvider implements PolicyProvider, PolicyStore {
         validateSupportedScope(scope);
 
         hierarchicalPolicies.remove(scope);
+    }
+
+    @Override
+    public List<TrafficPolicy> findPolicies(TrafficRequest request) {
+        Objects.requireNonNull(request, "request must not be null");
+
+        List<TrafficPolicy> matchingPolicies = new ArrayList<>();
+
+        findPolicy(PolicyScope.global()).ifPresent(matchingPolicies::add);
+
+        if (request.getTenantId() != null) {
+            findPolicy(PolicyScope.tenant(request.getTenantId()))
+                    .ifPresent(matchingPolicies::add);
+        }
+
+        if (request.getSubject().getType() == TrafficSubjectType.USER) {
+            findPolicy(PolicyScope.user(request.getSubject().getSubjectId()))
+                    .ifPresent(matchingPolicies::add);
+        }
+
+        findPolicy(PolicyScope.resource(request.getResource()))
+                .ifPresent(matchingPolicies::add);
+
+        TrafficPolicy subjectPolicy = policiesBySubjectAndResource.get(
+                new PolicyMatchKey(request.getSubject(), request.getResource())
+        );
+
+        if (subjectPolicy != null) {
+            matchingPolicies.add(subjectPolicy);
+        }
+
+        TrafficPolicy resourcePolicy = policiesByResource.get(request.getResource());
+
+        if (resourcePolicy != null) {
+            matchingPolicies.add(resourcePolicy);
+        }
+
+        if (matchingPolicies.isEmpty() && defaultPolicy != null) {
+            matchingPolicies.add(defaultPolicy);
+        }
+
+        return List.copyOf(matchingPolicies);
     }
 
     private void validateSupportedScope(PolicyScope scope) {

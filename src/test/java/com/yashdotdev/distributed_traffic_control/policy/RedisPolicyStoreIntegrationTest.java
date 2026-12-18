@@ -1,6 +1,7 @@
 package com.yashdotdev.distributed_traffic_control.policy;
 
 import com.yashdotdev.distributed_traffic_control.config.RedisKeyBuilder;
+import com.yashdotdev.distributed_traffic_control.traffic.TrafficRequest;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubject;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubjectType;
 import org.junit.jupiter.api.BeforeEach;
@@ -539,6 +540,108 @@ class RedisPolicyStoreIntegrationTest {
         assertTrue(store.findPolicy(resourceOne).isEmpty());
         assertTrue(store.findPolicy(resourceTwo).isPresent());
     }
+
+
+    @Test
+    void shouldReturnAllMatchingHierarchicalPolicies() {
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        String tenantId = "tenant-" + UUID.randomUUID();
+        String userId = "user-" + UUID.randomUUID();
+        String resource = "/api/orders";
+
+        store.registerPolicy(
+                PolicyScope.global(),
+                createTestPolicy("global-policy"));
+
+        store.registerPolicy(
+                PolicyScope.tenant(tenantId),
+                createTestPolicy("tenant-policy"));
+
+        store.registerPolicy(
+                PolicyScope.user(userId),
+                createTestPolicy("user-policy"));
+
+        store.registerPolicy(
+                PolicyScope.resource(resource),
+                createTestPolicy("resource-policy"));
+
+        TrafficRequest request = new TrafficRequest(
+                UUID.randomUUID().toString(),
+                new TrafficSubject(userId, TrafficSubjectType.USER),
+                tenantId,
+                resource,
+                Instant.now());
+
+        var policies = store.findPolicies(request);
+
+        assertEquals(4, policies.size());
+        assertTrue(policies.stream().anyMatch(p -> p.getPolicyId().equals("global-policy")));
+        assertTrue(policies.stream().anyMatch(p -> p.getPolicyId().equals("tenant-policy")));
+        assertTrue(policies.stream().anyMatch(p -> p.getPolicyId().equals("user-policy")));
+        assertTrue(policies.stream().anyMatch(p -> p.getPolicyId().equals("resource-policy")));
+    }
+
+    @Test
+    void shouldReturnLegacyPoliciesAlongWithHierarchicalPolicies() {
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        TrafficSubject subject = new TrafficSubject(
+                "user-" + UUID.randomUUID(),
+                TrafficSubjectType.USER);
+
+        String resource = "/api/payments";
+
+        store.registerPolicy(
+                subject,
+                resource,
+                createTestPolicy("subject-policy"));
+
+        store.registerPolicy(
+                resource,
+                createTestPolicy("legacy-resource-policy"));
+
+        store.registerPolicy(
+                PolicyScope.global(),
+                createTestPolicy("global-policy"));
+
+        TrafficRequest request = new TrafficRequest(
+                UUID.randomUUID().toString(),
+                subject,
+                resource,
+                Instant.now());
+
+        var policies = store.findPolicies(request);
+
+        assertEquals(3, policies.size());
+        assertTrue(policies.stream().anyMatch(p -> p.getPolicyId().equals("subject-policy")));
+        assertTrue(policies.stream().anyMatch(p -> p.getPolicyId().equals("legacy-resource-policy")));
+        assertTrue(policies.stream().anyMatch(p -> p.getPolicyId().equals("global-policy")));
+    }
+
+    @Test
+    void shouldUseDefaultPolicyWhenNoOtherPolicyMatches() {
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        store.setDefaultPolicy(createTestPolicy("default-policy"));
+
+        TrafficRequest request = new TrafficRequest(
+                UUID.randomUUID().toString(),
+                new TrafficSubject(
+                        "user-" + UUID.randomUUID(),
+                        TrafficSubjectType.USER),
+                "/api/unconfigured",
+                Instant.now());
+
+        var policies = store.findPolicies(request);
+
+        assertEquals(1, policies.size());
+        assertEquals("default-policy", policies.getFirst().getPolicyId());
+    }
+
 
     private TrafficPolicy createTestPolicy(String policyId) {
         return new TrafficPolicy(
