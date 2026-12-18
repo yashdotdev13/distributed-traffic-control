@@ -197,9 +197,9 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         return switch (scope.level()) {
             case GLOBAL -> redisKeyBuilder.globalPolicyKey();
             case TENANT -> redisKeyBuilder.tenantPolicyKey(scope.identifier());
-            case USER, RESOURCE -> throw new UnsupportedOperationException(
-                    "Policy level is not supported yet: " + scope.level()
-            );
+            case USER -> redisKeyBuilder.userPolicyKey(scope.identifier());
+            case RESOURCE ->
+                    redisKeyBuilder.scopedResourcePolicyKey(scope.identifier());
         };
     }
 

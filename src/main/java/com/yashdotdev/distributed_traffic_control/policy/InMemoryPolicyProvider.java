@@ -138,12 +138,7 @@ public class InMemoryPolicyProvider implements PolicyProvider, PolicyStore {
     }
 
     private void validateSupportedScope(PolicyScope scope) {
-        if (scope.level() != PolicyLevel.GLOBAL
-                && scope.level() != PolicyLevel.TENANT) {
-            throw new UnsupportedOperationException(
-                    "Policy level is not supported yet: " + scope.level()
-            );
-        }
+        Objects.requireNonNull(scope, "scope must not be null");
     }
 
     private void validateResource(String resource) {

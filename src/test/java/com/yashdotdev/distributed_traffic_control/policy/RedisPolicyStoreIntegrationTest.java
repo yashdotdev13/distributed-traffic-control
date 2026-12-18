@@ -49,6 +49,22 @@ class RedisPolicyStoreIntegrationTest {
         redisTemplate.delete(redisKeyBuilder.resourceIndexKey());
         redisTemplate.delete(redisKeyBuilder.globalPolicyKey());
 
+        var userKeys = redisTemplate.keys(
+                redisKeyBuilder.getNamespace() + ":policies:user:*"
+        );
+
+        if (userKeys != null && !userKeys.isEmpty()) {
+            redisTemplate.delete(userKeys);
+        }
+
+        var scopedResourceKeys = redisTemplate.keys(
+                redisKeyBuilder.getNamespace() + ":policies:scoped-resource:*"
+        );
+
+        if (scopedResourceKeys != null && !scopedResourceKeys.isEmpty()) {
+            redisTemplate.delete(scopedResourceKeys);
+        }
+
         var tenantKeys = redisTemplate.keys(
                 redisKeyBuilder.getNamespace() + ":policies:tenant:*"
         );
@@ -406,5 +422,133 @@ class RedisPolicyStoreIntegrationTest {
 
         assertTrue(store.findPolicy(tenantOne).isEmpty());
         assertTrue(store.findPolicy(tenantTwo).isPresent());
+    }
+
+    @Test
+    void shouldPersistUserPolicyAcrossStoreInstances() {
+        RedisPolicyStore firstStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+        RedisPolicyStore secondStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        PolicyScope scope = PolicyScope.user("user-" + UUID.randomUUID());
+
+        TrafficPolicy policy = new TrafficPolicy(
+                "user-policy-" + UUID.randomUUID(),
+                "User Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                300,
+                30,
+                Instant.now()
+        );
+
+        firstStore.registerPolicy(scope, policy);
+
+        TrafficPolicy storedPolicy = secondStore.findPolicy(scope).orElseThrow();
+
+        assertEquals(policy.getPolicyId(), storedPolicy.getPolicyId());
+        assertEquals(policy.getCapacity(), storedPolicy.getCapacity());
+    }
+
+    @Test
+    void shouldPersistResourceScopedPolicyAcrossStoreInstances() {
+        RedisPolicyStore firstStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+        RedisPolicyStore secondStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        PolicyScope scope = PolicyScope.resource(
+                "resource-" + UUID.randomUUID()
+        );
+
+        TrafficPolicy policy = new TrafficPolicy(
+                "resource-policy-" + UUID.randomUUID(),
+                "Resource Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                400,
+                40,
+                Instant.now()
+        );
+
+        firstStore.registerPolicy(scope, policy);
+
+        TrafficPolicy storedPolicy = secondStore.findPolicy(scope).orElseThrow();
+
+        assertEquals(policy.getPolicyId(), storedPolicy.getPolicyId());
+        assertEquals(policy.getCapacity(), storedPolicy.getCapacity());
+    }
+
+    @Test
+    void shouldIsolateAndRemoveUserPolicies() {
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        PolicyScope userOne = PolicyScope.user("user-one");
+        PolicyScope userTwo = PolicyScope.user("user-two");
+
+        TrafficPolicy policyOne = createTestPolicy("user-policy-one");
+        TrafficPolicy policyTwo = createTestPolicy("user-policy-two");
+
+        store.registerPolicy(userOne, policyOne);
+        store.registerPolicy(userTwo, policyTwo);
+
+        assertEquals(
+                "user-policy-one",
+                store.findPolicy(userOne).orElseThrow().getPolicyId()
+        );
+
+        assertEquals(
+                "user-policy-two",
+                store.findPolicy(userTwo).orElseThrow().getPolicyId()
+        );
+
+        store.removePolicy(userOne);
+
+        assertTrue(store.findPolicy(userOne).isEmpty());
+        assertTrue(store.findPolicy(userTwo).isPresent());
+    }
+
+    @Test
+    void shouldIsolateAndRemoveResourceScopedPolicies() {
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        PolicyScope resourceOne = PolicyScope.resource("resource-one");
+        PolicyScope resourceTwo = PolicyScope.resource("resource-two");
+
+        TrafficPolicy policyOne = createTestPolicy("resource-policy-one");
+        TrafficPolicy policyTwo = createTestPolicy("resource-policy-two");
+
+        store.registerPolicy(resourceOne, policyOne);
+        store.registerPolicy(resourceTwo, policyTwo);
+
+        assertEquals(
+                "resource-policy-one",
+                store.findPolicy(resourceOne).orElseThrow().getPolicyId()
+        );
+
+        assertEquals(
+                "resource-policy-two",
+                store.findPolicy(resourceTwo).orElseThrow().getPolicyId()
+        );
+
+        store.removePolicy(resourceOne);
+
+        assertTrue(store.findPolicy(resourceOne).isEmpty());
+        assertTrue(store.findPolicy(resourceTwo).isPresent());
+    }
+
+    private TrafficPolicy createTestPolicy(String policyId) {
+        return new TrafficPolicy(
+                policyId,
+                "Test Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                Instant.now()
+        );
     }
 }
