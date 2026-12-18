@@ -95,6 +95,20 @@ public class RedisKeyBuilder {
                 + capacityKey.resource();
     }
 
+    public String globalPolicyKey() {
+        return namespace + ":policies:global";
+    }
+
+    public String tenantPolicyKey(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "tenantId must not be null or blank"
+            );
+        }
+
+        return namespace + ":policies:tenant:" + encode(tenantId);
+    }
+
     private String encode(String value) {
         return Base64.getUrlEncoder()
                 .withoutPadding()

@@ -13,6 +13,8 @@ public class InMemoryPolicyProvider implements PolicyProvider, PolicyStore {
 
     private final Map<String, TrafficPolicy> policiesByResource = new ConcurrentHashMap<>();
     private final Map<PolicyMatchKey, TrafficPolicy> policiesBySubjectAndResource = new ConcurrentHashMap<>();
+    private final Map<PolicyScope, TrafficPolicy> hierarchicalPolicies =
+            new ConcurrentHashMap<>();
 
     private volatile TrafficPolicy defaultPolicy;
 
@@ -105,6 +107,43 @@ public class InMemoryPolicyProvider implements PolicyProvider, PolicyStore {
         }
 
         return Optional.ofNullable(defaultPolicy);
+    }
+
+    @Override
+    public void registerPolicy(PolicyScope scope, TrafficPolicy policy) {
+        Objects.requireNonNull(scope, "scope must not be null");
+        Objects.requireNonNull(policy, "policy must not be null");
+
+        validateSupportedScope(scope);
+
+        hierarchicalPolicies.put(scope, policy);
+    }
+
+    @Override
+    public Optional<TrafficPolicy> findPolicy(PolicyScope scope) {
+        Objects.requireNonNull(scope, "scope must not be null");
+
+        validateSupportedScope(scope);
+
+        return Optional.ofNullable(hierarchicalPolicies.get(scope));
+    }
+
+    @Override
+    public void removePolicy(PolicyScope scope) {
+        Objects.requireNonNull(scope, "scope must not be null");
+
+        validateSupportedScope(scope);
+
+        hierarchicalPolicies.remove(scope);
+    }
+
+    private void validateSupportedScope(PolicyScope scope) {
+        if (scope.level() != PolicyLevel.GLOBAL
+                && scope.level() != PolicyLevel.TENANT) {
+            throw new UnsupportedOperationException(
+                    "Policy level is not supported yet: " + scope.level()
+            );
+        }
     }
 
     private void validateResource(String resource) {
