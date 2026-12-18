@@ -141,35 +141,39 @@ public class InMemoryPolicyProvider implements PolicyProvider, PolicyStore {
 
         List<TrafficPolicy> matchingPolicies = new ArrayList<>();
 
-        findPolicy(PolicyScope.global()).ifPresent(matchingPolicies::add);
-
-        if (request.getTenantId() != null) {
-            findPolicy(PolicyScope.tenant(request.getTenantId()))
-                    .ifPresent(matchingPolicies::add);
+        // 1. Legacy subject-resource policy (highest precedence)
+        TrafficPolicy subjectPolicy = policiesBySubjectAndResource.get(
+                new PolicyMatchKey(request.getSubject(), request.getResource()));
+        if (subjectPolicy != null) {
+            matchingPolicies.add(subjectPolicy);
         }
 
+        // 2. Hierarchical resource policy
+        findPolicy(PolicyScope.resource(request.getResource()))
+                .ifPresent(matchingPolicies::add);
+
+        // 3. Legacy resource policy
+        TrafficPolicy resourcePolicy = policiesByResource.get(request.getResource());
+        if (resourcePolicy != null) {
+            matchingPolicies.add(resourcePolicy);
+        }
+
+        // 4. User policy
         if (request.getSubject().getType() == TrafficSubjectType.USER) {
             findPolicy(PolicyScope.user(request.getSubject().getSubjectId()))
                     .ifPresent(matchingPolicies::add);
         }
 
-        findPolicy(PolicyScope.resource(request.getResource()))
-                .ifPresent(matchingPolicies::add);
-
-        TrafficPolicy subjectPolicy = policiesBySubjectAndResource.get(
-                new PolicyMatchKey(request.getSubject(), request.getResource())
-        );
-
-        if (subjectPolicy != null) {
-            matchingPolicies.add(subjectPolicy);
+        // 5. Tenant policy
+        if (request.getTenantId() != null) {
+            findPolicy(PolicyScope.tenant(request.getTenantId()))
+                    .ifPresent(matchingPolicies::add);
         }
 
-        TrafficPolicy resourcePolicy = policiesByResource.get(request.getResource());
+        // 6. Global policy (lowest precedence)
+        findPolicy(PolicyScope.global()).ifPresent(matchingPolicies::add);
 
-        if (resourcePolicy != null) {
-            matchingPolicies.add(resourcePolicy);
-        }
-
+        // Default policy is used only when no other policy matches.
         if (matchingPolicies.isEmpty() && defaultPolicy != null) {
             matchingPolicies.add(defaultPolicy);
         }
