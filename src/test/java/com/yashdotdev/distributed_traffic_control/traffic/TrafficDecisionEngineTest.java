@@ -5,10 +5,7 @@ import com.yashdotdev.distributed_traffic_control.allocation.CapacityAllocator;
 import com.yashdotdev.distributed_traffic_control.allocation.FixedAllocationStrategy;
 import com.yashdotdev.distributed_traffic_control.allocation.InMemoryCapacityAllocator;
 import com.yashdotdev.distributed_traffic_control.lease.*;
-import com.yashdotdev.distributed_traffic_control.policy.InMemoryPolicyProvider;
-import com.yashdotdev.distributed_traffic_control.policy.PolicyStatus;
-import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
-import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicyType;
+import com.yashdotdev.distributed_traffic_control.policy.*;
 import com.yashdotdev.distributed_traffic_control.quota.InMemoryQuotaCoordinator;
 import com.yashdotdev.distributed_traffic_control.quota.QuotaKey;
 import org.junit.jupiter.api.Test;
@@ -22,7 +19,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-import com.yashdotdev.distributed_traffic_control.policy.DefaultPolicyManagementService;
 import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -346,6 +342,148 @@ class TrafficDecisionEngineTest {
         assertFalse(secondDecision.isAllowed());
 
         assertEquals("Traffic quota exhausted", secondDecision.getReason());
+    }
+
+
+    @Test
+    void shouldAllowRequestWhenAllApplicablePoliciesHaveCapacity() {
+        Instant now = Instant.now();
+
+        TrafficPolicy globalPolicy = new TrafficPolicy(
+                "global-policy", "Global Policy",
+                TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE,
+                10, 1, now);
+
+        TrafficPolicy tenantPolicy = new TrafficPolicy(
+                "tenant-policy", "Tenant Policy",
+                TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE,
+                10, 1, now);
+
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        provider.registerPolicy(PolicyScope.global(), globalPolicy);
+        provider.registerPolicy(PolicyScope.tenant("tenant-123"), tenantPolicy);
+
+        TrafficDecisionEngine engine = createTrafficDecisionEngine(
+                provider, new InMemoryDistributedTokenBucket());
+
+        TrafficRequest request = new TrafficRequest(
+                "request-1",
+                new TrafficSubject("user-123", TrafficSubjectType.USER),
+                "tenant-123",
+                "/api/orders",
+                now);
+
+        assertTrue(engine.evaluate(request).isAllowed());
+    }
+
+    @Test
+    void shouldRejectRequestWhenLaterPolicyIsExhausted() {
+        Instant now = Instant.now();
+
+        TrafficPolicy globalPolicy = new TrafficPolicy(
+                "global-policy", "Global Policy",
+                TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE,
+                10, 1, now);
+
+        TrafficPolicy tenantPolicy = new TrafficPolicy(
+                "tenant-policy", "Tenant Policy",
+                TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE,
+                1, 1, now);
+
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        provider.registerPolicy(PolicyScope.global(), globalPolicy);
+        provider.registerPolicy(PolicyScope.tenant("tenant-123"), tenantPolicy);
+
+        InMemoryDistributedTokenBucket tokenBucket =
+                new InMemoryDistributedTokenBucket();
+
+        // Exhaust the tenant policy before evaluating the request.
+        tokenBucket.tryConsume(
+                new GlobalCapacityKey("tenant-policy", "/api/orders"),
+                1, 1, now);
+
+        TrafficDecisionEngine engine =
+                createTrafficDecisionEngine(provider, tokenBucket);
+
+        TrafficRequest request = new TrafficRequest(
+                "request-2",
+                new TrafficSubject("user-123", TrafficSubjectType.USER),
+                "tenant-123",
+                "/api/orders",
+                now);
+
+        TrafficDecision decision = engine.evaluate(request);
+
+        assertFalse(decision.isAllowed());
+        assertEquals("Traffic quota exhausted", decision.getReason());
+    }
+
+    @Test
+    void shouldRejectRequestWhenOneApplicablePolicyIsInactive() {
+        Instant now = Instant.now();
+
+        TrafficPolicy globalPolicy = new TrafficPolicy(
+                "global-policy", "Global Policy",
+                TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE,
+                10, 1, now);
+
+        TrafficPolicy tenantPolicy = new TrafficPolicy(
+                "tenant-policy", "Tenant Policy",
+                TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.INACTIVE,
+                10, 1, now);
+
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        provider.registerPolicy(PolicyScope.global(), globalPolicy);
+        provider.registerPolicy(PolicyScope.tenant("tenant-123"), tenantPolicy);
+
+        TrafficDecisionEngine engine = createTrafficDecisionEngine(
+                provider, new InMemoryDistributedTokenBucket());
+
+        TrafficRequest request = new TrafficRequest(
+                "request-3",
+                new TrafficSubject("user-123", TrafficSubjectType.USER),
+                "tenant-123",
+                "/api/orders",
+                now);
+
+        TrafficDecision decision = engine.evaluate(request);
+
+        assertFalse(decision.isAllowed());
+        assertEquals("Traffic policy is inactive", decision.getReason());
+    }
+
+
+    private TrafficDecisionEngine createTrafficDecisionEngine(
+            InMemoryPolicyProvider provider,
+            InMemoryDistributedTokenBucket tokenBucket) {
+
+        CapacityAllocator noOpAllocator = new CapacityAllocator() {
+            @Override
+            public Optional<QuotaLease> allocate(
+                    TrafficPolicy policy, QuotaKey quotaKey) {
+                return Optional.empty();
+            }
+
+            @Override
+            public LeaseConsumptionResult tryConsume(
+                    QuotaLease lease, Instant currentTime) {
+                return new LeaseConsumptionResult(
+                        false, lease.getRemainingCapacity());
+            }
+
+            @Override
+            public void releaseAll() {
+                // No-op for testing.
+            }
+        };
+
+        return new TrafficDecisionEngine(
+                provider,
+                new InMemoryQuotaCoordinator(),
+                noOpAllocator,
+                null,
+                null,
+                tokenBucket);
     }
 
 

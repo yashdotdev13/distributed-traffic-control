@@ -16,6 +16,7 @@ import io.micrometer.core.instrument.Timer;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 
+import java.util.List;
 import java.util.Optional;
 
 public class TrafficDecisionEngine {
@@ -73,6 +74,7 @@ public class TrafficDecisionEngine {
         return observe("traffic.decision", () -> evaluateDecision(request));
     }
 
+
     private TrafficDecision evaluateDecision(TrafficRequest request) {
         Timer.Sample timer = null;
         if (metrics != null) {
@@ -80,11 +82,11 @@ public class TrafficDecisionEngine {
         }
 
         try {
-            Optional<TrafficPolicy> policy = observe(
+            List<TrafficPolicy> policies = observe(
                     "traffic.policy.lookup",
-                    () -> policyProvider.findPolicy(request));
+                    () -> policyProvider.findPolicies(request));
 
-            if (policy.isEmpty()) {
+            if (policies.isEmpty()) {
                 recordRejected();
                 return new TrafficDecision(
                         TrafficDecisionStatus.REJECTED,
@@ -92,104 +94,26 @@ public class TrafficDecisionEngine {
                         0);
             }
 
-            TrafficPolicy trafficPolicy = policy.get();
-            if (!trafficPolicy.isActive()) {
-                recordRejected();
-                return new TrafficDecision(
-                        TrafficDecisionStatus.REJECTED,
-                        "Traffic policy is inactive",
-                        0);
-            }
+            long remainingCapacity = Long.MAX_VALUE;
 
-            QuotaKey quotaKey = new QuotaKey(
-                    trafficPolicy.getPolicyId(),
-                    request.getSubject(),
-                    request.getResource());
+            for (TrafficPolicy policy : policies) {
+                TrafficDecision decision = evaluatePolicy(policy, request);
 
-            if (trafficPolicy.getType() == TrafficPolicyType.TOKEN_BUCKET) {
-                if (distributedTokenBucket == null) {
-                    throw new IllegalStateException(
-                            "Distributed token bucket is required for TOKEN_BUCKET policies");
+                if (decision.getStatus() == TrafficDecisionStatus.REJECTED) {
+                    recordRejected();
+                    return decision;
                 }
 
-                GlobalCapacityKey capacityKey = new GlobalCapacityKey(
-                        trafficPolicy.getPolicyId(),
-                        request.getResource());
-
-                long remainingCapacity = observe(
-                        "traffic.token-bucket.consume",
-                        () -> distributedTokenBucket.tryConsume(
-                                capacityKey,
-                                trafficPolicy.getCapacity(),
-                                trafficPolicy.getRefillRate(),
-                                request.getRequestedAt()));
-
-                if (remainingCapacity >= 0) {
-                    recordAllowed();
-                    return new TrafficDecision(
-                            TrafficDecisionStatus.ALLOWED,
-                            "Request allowed",
-                            remainingCapacity);
-                }
-
-                recordQuotaExhausted();
-                recordRejected();
-
-                return new TrafficDecision(
-                        TrafficDecisionStatus.REJECTED,
-                        "Traffic quota exhausted",
-                        0);
-            }
-
-            QuotaConsumptionResult consumptionResult = observe(
-                    "traffic.quota.evaluate",
-                    () -> quotaCoordinator.tryConsume(quotaKey, trafficPolicy));
-
-            if (consumptionResult.isConsumed()) {
-                recordAllowed();
-                return new TrafficDecision(
-                        TrafficDecisionStatus.ALLOWED,
-                        "Request allowed",
-                        consumptionResult.getRemainingCapacity());
-            }
-
-            recordQuotaExhausted();
-            recordLeaseAllocationAttempt();
-
-            Optional<QuotaLease> lease = observe(
-                    "traffic.lease.allocate",
-                    () -> capacityAllocator.allocate(trafficPolicy, quotaKey));
-
-            if (lease.isEmpty()) {
-                recordLeaseAllocationFailure();
-                recordRejected();
-                return new TrafficDecision(
-                        TrafficDecisionStatus.REJECTED,
-                        "Traffic quota exhausted",
-                        consumptionResult.getRemainingCapacity());
-            }
-
-            recordLeaseAllocationSuccess();
-
-            LeaseConsumptionResult leaseConsumptionResult = observe(
-                    "traffic.lease.consume",
-                    () -> capacityAllocator.tryConsume(
-                            lease.get(),
-                            request.getRequestedAt()));
-
-            if (!leaseConsumptionResult.isConsumed()) {
-                recordRejected();
-                return new TrafficDecision(
-                        TrafficDecisionStatus.REJECTED,
-                        "Traffic quota exhausted",
-                        leaseConsumptionResult.getRemainingCapacity());
+                remainingCapacity = Math.min(
+                        remainingCapacity,
+                        decision.getRemainingCapacity());
             }
 
             recordAllowed();
             return new TrafficDecision(
                     TrafficDecisionStatus.ALLOWED,
                     "Request allowed",
-                    leaseConsumptionResult.getRemainingCapacity());
+                    remainingCapacity);
 
         } finally {
             if (timer != null) {
@@ -197,6 +121,102 @@ public class TrafficDecisionEngine {
             }
         }
     }
+
+    private TrafficDecision evaluatePolicy(
+            TrafficPolicy trafficPolicy,
+            TrafficRequest request) {
+
+        if (!trafficPolicy.isActive()) {
+            return new TrafficDecision(
+                    TrafficDecisionStatus.REJECTED,
+                    "Traffic policy is inactive",
+                    0);
+        }
+
+        QuotaKey quotaKey = new QuotaKey(
+                trafficPolicy.getPolicyId(),
+                request.getSubject(),
+                request.getResource());
+
+        if (trafficPolicy.getType() == TrafficPolicyType.TOKEN_BUCKET) {
+            if (distributedTokenBucket == null) {
+                throw new IllegalStateException(
+                        "Distributed token bucket is required for TOKEN_BUCKET policies");
+            }
+
+            GlobalCapacityKey capacityKey = new GlobalCapacityKey(
+                    trafficPolicy.getPolicyId(),
+                    request.getResource());
+
+            long remainingCapacity = observe(
+                    "traffic.token-bucket.consume",
+                    () -> distributedTokenBucket.tryConsume(
+                            capacityKey,
+                            trafficPolicy.getCapacity(),
+                            trafficPolicy.getRefillRate(),
+                            request.getRequestedAt()));
+
+            if (remainingCapacity >= 0) {
+                return new TrafficDecision(
+                        TrafficDecisionStatus.ALLOWED,
+                        "Request allowed",
+                        remainingCapacity);
+            }
+
+            recordQuotaExhausted();
+            return new TrafficDecision(
+                    TrafficDecisionStatus.REJECTED,
+                    "Traffic quota exhausted",
+                    0);
+        }
+
+        QuotaConsumptionResult consumptionResult = observe(
+                "traffic.quota.evaluate",
+                () -> quotaCoordinator.tryConsume(quotaKey, trafficPolicy));
+
+        if (consumptionResult.isConsumed()) {
+            return new TrafficDecision(
+                    TrafficDecisionStatus.ALLOWED,
+                    "Request allowed",
+                    consumptionResult.getRemainingCapacity());
+        }
+
+        recordQuotaExhausted();
+        recordLeaseAllocationAttempt();
+
+        Optional<QuotaLease> lease = observe(
+                "traffic.lease.allocate",
+                () -> capacityAllocator.allocate(trafficPolicy, quotaKey));
+
+        if (lease.isEmpty()) {
+            recordLeaseAllocationFailure();
+            return new TrafficDecision(
+                    TrafficDecisionStatus.REJECTED,
+                    "Traffic quota exhausted",
+                    consumptionResult.getRemainingCapacity());
+        }
+
+        recordLeaseAllocationSuccess();
+
+        LeaseConsumptionResult leaseConsumptionResult = observe(
+                "traffic.lease.consume",
+                () -> capacityAllocator.tryConsume(
+                        lease.get(),
+                        request.getRequestedAt()));
+
+        if (!leaseConsumptionResult.isConsumed()) {
+            return new TrafficDecision(
+                    TrafficDecisionStatus.REJECTED,
+                    "Traffic quota exhausted",
+                    leaseConsumptionResult.getRemainingCapacity());
+        }
+
+        return new TrafficDecision(
+                TrafficDecisionStatus.ALLOWED,
+                "Request allowed",
+                leaseConsumptionResult.getRemainingCapacity());
+    }
+
 
     private <T> T observe(
             String name,

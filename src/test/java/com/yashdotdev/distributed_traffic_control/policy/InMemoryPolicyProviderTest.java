@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -148,6 +149,79 @@ class InMemoryPolicyProviderTest {
         provider.removePolicy(subject, "/api/orders");
         TrafficRequest request = new TrafficRequest("request-1", subject, "/api/orders", CREATED_AT);
         assertTrue(provider.findPolicy(request).isEmpty());
+    }
+
+    @Test
+    void shouldReturnGlobalAndTenantPolicies() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+
+        TrafficPolicy globalPolicy = createPolicy("global-policy", TrafficPolicyType.TOKEN_BUCKET);
+        TrafficPolicy tenantPolicy = createPolicy("tenant-policy", TrafficPolicyType.FIXED_WINDOW);
+
+        provider.registerPolicy(PolicyScope.global(), globalPolicy);
+        provider.registerPolicy(PolicyScope.tenant("tenant-123"), tenantPolicy);
+
+        TrafficRequest request = new TrafficRequest(
+                "request-1",
+                new TrafficSubject("user-123", TrafficSubjectType.USER),
+                "tenant-123",
+                "/api/orders",
+                CREATED_AT
+        );
+
+        List<TrafficPolicy> policies = provider.findPolicies(request);
+
+        assertEquals(2, policies.size());
+        assertTrue(policies.contains(globalPolicy));
+        assertTrue(policies.contains(tenantPolicy));
+    }
+
+    @Test
+    void shouldReturnTenantUserAndResourcePolicies() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+
+        TrafficPolicy tenantPolicy = createPolicy("tenant-policy", TrafficPolicyType.TOKEN_BUCKET);
+        TrafficPolicy userPolicy = createPolicy("user-policy", TrafficPolicyType.FIXED_WINDOW);
+        TrafficPolicy resourcePolicy = createPolicy("resource-policy", TrafficPolicyType.SLIDING_WINDOW);
+
+        provider.registerPolicy(PolicyScope.tenant("tenant-123"), tenantPolicy);
+        provider.registerPolicy(PolicyScope.user("user-123"), userPolicy);
+        provider.registerPolicy(PolicyScope.resource("/api/orders"), resourcePolicy);
+
+        TrafficRequest request = new TrafficRequest(
+                "request-2",
+                new TrafficSubject("user-123", TrafficSubjectType.USER),
+                "tenant-123",
+                "/api/orders",
+                CREATED_AT
+        );
+
+        List<TrafficPolicy> policies = provider.findPolicies(request);
+
+        assertEquals(3, policies.size());
+        assertTrue(policies.contains(tenantPolicy));
+        assertTrue(policies.contains(userPolicy));
+        assertTrue(policies.contains(resourcePolicy));
+    }
+
+    @Test
+    void shouldUseDefaultPolicyWhenNoScopedPolicyMatches() {
+        TrafficPolicy defaultPolicy = createPolicy("default-policy", TrafficPolicyType.TOKEN_BUCKET);
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider(defaultPolicy);
+
+        List<TrafficPolicy> policies = provider.findPolicies(createRequest("/api/products"));
+
+        assertEquals(1, policies.size());
+        assertSame(defaultPolicy, policies.get(0));
+    }
+
+    @Test
+    void shouldReturnEmptyListWhenNoPolicyMatches() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+
+        List<TrafficPolicy> policies = provider.findPolicies(createRequest("/api/products"));
+
+        assertTrue(policies.isEmpty());
     }
 
     private TrafficPolicy createPolicy(String policyId, TrafficPolicyType type) {

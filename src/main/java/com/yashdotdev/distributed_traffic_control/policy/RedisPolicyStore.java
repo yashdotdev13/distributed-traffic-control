@@ -3,6 +3,7 @@ package com.yashdotdev.distributed_traffic_control.policy;
 import com.yashdotdev.distributed_traffic_control.config.RedisKeyBuilder;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficRequest;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubject;
+import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubjectType;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.io.ByteArrayInputStream;
@@ -12,10 +13,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 
 public class RedisPolicyStore implements PolicyStore, PolicyProvider {
 
@@ -192,6 +190,50 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
 
         redisTemplate.delete(hierarchicalPolicyKey(scope));
     }
+
+
+    @Override
+    public List<TrafficPolicy> findPolicies(TrafficRequest request) {
+        Objects.requireNonNull(request, "request must not be null");
+
+        List<TrafficPolicy> matchingPolicies = new ArrayList<>();
+
+        // Global policy
+        findPolicy(PolicyScope.global())
+                .ifPresent(matchingPolicies::add);
+
+        // Tenant policy
+        if (request.getTenantId() != null) {
+            findPolicy(PolicyScope.tenant(request.getTenantId()))
+                    .ifPresent(matchingPolicies::add);
+        }
+
+        // User policy
+        if (request.getSubject().getType() == TrafficSubjectType.USER) {
+            findPolicy(PolicyScope.user(request.getSubject().getSubjectId()))
+                    .ifPresent(matchingPolicies::add);
+        }
+
+        // Hierarchical resource policy
+        findPolicy(PolicyScope.resource(request.getResource()))
+                .ifPresent(matchingPolicies::add);
+
+        // Legacy subject-resource policy
+        findPolicy(request.getSubject(), request.getResource())
+                .ifPresent(matchingPolicies::add);
+
+        // Legacy resource policy
+        findPolicy(request.getResource())
+                .ifPresent(matchingPolicies::add);
+
+        // Default policy is a fallback.
+        if (matchingPolicies.isEmpty()) {
+            findDefaultPolicy().ifPresent(matchingPolicies::add);
+        }
+
+        return List.copyOf(matchingPolicies);
+    }
+
 
     private String hierarchicalPolicyKey(PolicyScope scope) {
         return switch (scope.level()) {
