@@ -475,6 +475,11 @@ class InMemoryCapacityAllocatorTest {
             }
 
             @Override
+            public int recoverExpiredLeases(GlobalCapacityKey key) {
+                return delegate.recoverExpiredLeases(key);
+            }
+
+            @Override
             public LeaseConsumptionResult tryConsume(
                     QuotaLease lease, String nodeId, Instant time) {
                 return delegate.tryConsume(lease, nodeId, time);
@@ -581,6 +586,11 @@ class InMemoryCapacityAllocatorTest {
             public Optional<QuotaLease> acquireLease(
                     QuotaKey key, String nodeId, long capacity, Duration duration) {
                 return delegate.acquireLease(key, nodeId, capacity, duration);
+            }
+
+            @Override
+            public int recoverExpiredLeases(GlobalCapacityKey key) {
+                return delegate.recoverExpiredLeases(key);
             }
 
             @Override
@@ -766,6 +776,10 @@ class InMemoryCapacityAllocatorTest {
                 return delegate.acquireLease(key, nodeId, capacity, duration);
             }
 
+            @Override
+            public int recoverExpiredLeases(GlobalCapacityKey key) {
+                return delegate.recoverExpiredLeases(key);
+            }
             @Override
             public LeaseConsumptionResult tryConsume(
                     QuotaLease lease, String nodeId, Instant time) {
