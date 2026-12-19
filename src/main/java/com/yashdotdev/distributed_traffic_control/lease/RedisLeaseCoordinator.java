@@ -247,6 +247,50 @@ public class RedisLeaseCoordinator
                     """, List.class);
 
 
+    private static final DefaultRedisScript<Long> RECOVER_EXPIRED_LEASES_SCRIPT =
+            new DefaultRedisScript<>("""
+                local redisTime = redis.call('TIME')
+                local nowMillis = tonumber(redisTime[1]) * 1000
+                    + math.floor(tonumber(redisTime[2]) / 1000)
+
+                local expiredLeaseKeys = redis.call(
+                    'ZRANGEBYSCORE',
+                    KEYS[2],
+                    '-inf',
+                    nowMillis
+                )
+
+                local recoveredCount = 0
+
+                for _, leaseKey in ipairs(expiredLeaseKeys) do
+                    if redis.call('EXISTS', leaseKey) == 1 then
+                        local remainingValue = redis.call(
+                            'HGET',
+                            leaseKey,
+                            'remainingCapacity'
+                        )
+
+                        if remainingValue then
+                            local remaining = tonumber(remainingValue)
+
+                            if remaining and remaining > 0
+                               and redis.call('EXISTS', KEYS[1]) == 1 then
+                                redis.call('INCRBY', KEYS[1], remaining)
+                            end
+                        end
+
+                        redis.call('DEL', leaseKey)
+                        recoveredCount = recoveredCount + 1
+                    end
+
+                    redis.call('ZREM', KEYS[2], leaseKey)
+                end
+
+                return recoveredCount
+                """, Long.class);
+
+
+
     /**
      * Atomically consumes the requested capacity from a lease.
      * <p>
@@ -761,6 +805,26 @@ public class RedisLeaseCoordinator
 
         return result == null ? -1L : result;
     }
+
+
+    @Override
+    public int recoverExpiredLeases(GlobalCapacityKey capacityKey) {
+        if (capacityKey == null) {
+            throw new IllegalArgumentException("capacityKey must not be null");
+        }
+
+        String quotaRedisKey = keyBuilder.globalCapacityKey(capacityKey);
+        String leaseRegistryRedisKey = keyBuilder.leaseRegistryKey(capacityKey);
+
+        Long recoveredCount = observe(
+                "redis.lease.recover",
+                () -> redisTemplate.execute(
+                        RECOVER_EXPIRED_LEASES_SCRIPT,
+                        List.of(quotaRedisKey, leaseRegistryRedisKey)));
+
+        return recoveredCount == null ? 0 : Math.toIntExact(recoveredCount);
+    }
+
 
     private String buildTokenBucketRedisKey(GlobalCapacityKey capacityKey) {
         return keyBuilder.tokenBucketKey(capacityKey);

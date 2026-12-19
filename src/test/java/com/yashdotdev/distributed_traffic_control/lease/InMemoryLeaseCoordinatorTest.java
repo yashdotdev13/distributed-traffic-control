@@ -80,6 +80,40 @@ class InMemoryLeaseCoordinatorTest {
         assertEquals(98, secondLease.get().getAllocatedCapacity());
     }
 
+    @Test
+    void shouldExplicitlyRecoverExpiredLeaseAndAvoidDoubleRecovery() {
+
+        MutableClock clock = new MutableClock(Instant.parse("2026-08-28T10:00:00Z"));
+        InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
+        QuotaKey quotaKey = createQuotaKey();
+
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+
+        leaseCoordinator.registerCapacity(capacityKey, 100);
+
+        Optional<QuotaLease> lease =
+                leaseCoordinator.acquireLease(quotaKey, "node-1", 60, Duration.ofSeconds(30));
+
+        assertTrue(lease.isPresent());
+
+        lease.get().consume();
+        lease.get().consume();
+
+        clock.advanceSeconds(31);
+
+        int recoveredCount = leaseCoordinator.recoverExpiredLeases(capacityKey);
+
+        assertEquals(1, recoveredCount);
+        assertEquals(0, leaseCoordinator.recoverExpiredLeases(capacityKey));
+
+        Optional<QuotaLease> newLease =
+                leaseCoordinator.acquireLease(quotaKey, "node-2", 98, Duration.ofSeconds(30));
+
+        assertTrue(newLease.isPresent());
+        assertEquals(98, newLease.get().getAllocatedCapacity());
+    }
+
     private static class MutableClock extends Clock {
 
         private Instant currentTime;
