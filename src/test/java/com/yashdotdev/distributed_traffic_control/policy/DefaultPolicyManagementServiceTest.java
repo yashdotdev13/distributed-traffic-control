@@ -134,4 +134,99 @@ class DefaultPolicyManagementServiceTest {
                 () -> service.deactivatePolicy("/api/missing"));
     }
 
+    @Test
+    void shouldRegisterAndFindScopedPolicy() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        DefaultPolicyManagementService service = new DefaultPolicyManagementService(provider);
+
+        PolicyScope scope = PolicyScope.tenant("tenant-123");
+        TrafficPolicy policy = createPolicy("tenant-policy", TrafficPolicyType.TOKEN_BUCKET);
+
+        TrafficPolicy result = service.registerPolicy(scope, policy);
+
+        assertSame(policy, result);
+        assertSame(policy, service.findPolicy(scope).orElseThrow());
+    }
+
+    @Test
+    void shouldUpdateExistingScopedPolicy() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        DefaultPolicyManagementService service = new DefaultPolicyManagementService(provider);
+
+        PolicyScope scope = PolicyScope.user("user-123");
+
+        service.registerPolicy(scope,
+                createPolicy("user-policy", TrafficPolicyType.TOKEN_BUCKET));
+
+        TrafficPolicy updated = new TrafficPolicy(
+                "user-policy", "Updated User Policy",
+                TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE,
+                100, 20, Duration.ofMinutes(1), CREATED_AT
+        );
+
+        TrafficPolicy result = service.updatePolicy(scope, updated);
+
+        assertEquals("Updated User Policy", result.getName());
+        assertEquals(100, service.findPolicy(scope).orElseThrow().getCapacity());
+    }
+
+    @Test
+    void shouldThrowExceptionWhenUpdatingMissingScopedPolicy() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        DefaultPolicyManagementService service = new DefaultPolicyManagementService(provider);
+
+        PolicyScope scope = PolicyScope.tenant("missing-tenant");
+
+        assertThrows(
+                PolicyNotFoundException.class,
+                () -> service.updatePolicy(
+                        scope,
+                        createPolicy("missing-policy", TrafficPolicyType.TOKEN_BUCKET)
+                )
+        );
+    }
+
+    @Test
+    void shouldActivateAndDeactivateScopedPolicy() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        DefaultPolicyManagementService service = new DefaultPolicyManagementService(provider);
+
+        PolicyScope scope = PolicyScope.resource("/api/orders");
+
+        service.registerPolicy(scope,
+                createPolicy("resource-policy", TrafficPolicyType.TOKEN_BUCKET));
+
+        TrafficPolicy deactivated = service.deactivatePolicy(scope);
+        assertEquals(PolicyStatus.INACTIVE, deactivated.getStatus());
+
+        TrafficPolicy activated = service.activatePolicy(scope);
+        assertEquals(PolicyStatus.ACTIVE, activated.getStatus());
+    }
+
+    @Test
+    void shouldThrowExceptionWhenActivatingMissingScopedPolicy() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        DefaultPolicyManagementService service = new DefaultPolicyManagementService(provider);
+
+        assertThrows(
+                PolicyNotFoundException.class,
+                () -> service.activatePolicy(PolicyScope.tenant("missing-tenant"))
+        );
+    }
+
+    @Test
+    void shouldRemoveScopedPolicy() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        DefaultPolicyManagementService service = new DefaultPolicyManagementService(provider);
+
+        PolicyScope scope = PolicyScope.global();
+
+        service.registerPolicy(scope,
+                createPolicy("global-policy", TrafficPolicyType.TOKEN_BUCKET));
+
+        service.removePolicy(scope);
+
+        assertTrue(service.findPolicy(scope).isEmpty());
+    }
+
 }
