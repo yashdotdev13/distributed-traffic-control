@@ -20,5 +20,6 @@ public class PolicyResponse {
     private long refillRate;
     private Duration windowDuration;
     private Instant createdAt;
+    private long version;
     private String resource;
 }

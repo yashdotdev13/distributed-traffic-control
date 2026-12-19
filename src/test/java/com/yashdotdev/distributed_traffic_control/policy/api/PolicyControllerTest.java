@@ -27,6 +27,7 @@ class PolicyControllerTest {
     @MockitoBean
     private PolicyManagementService policyManagementService;
 
+
     @Test
     void shouldCreatePolicy() throws Exception {
 
@@ -38,7 +39,8 @@ class PolicyControllerTest {
                 100,
                 10,
                 null,
-                Instant.parse("2026-09-04T00:00:00Z")
+                Instant.parse("2026-09-04T00:00:00Z"),
+                3L
         );
 
         when(policyManagementService.registerPolicy(
@@ -50,48 +52,28 @@ class PolicyControllerTest {
                         post("/api/v1/policies")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("""
-                                        {
-                                          "policyId": "orders-policy",
-                                          "name": "Orders Policy",
-                                          "type": "TOKEN_BUCKET",
-                                          "status": "ACTIVE",
-                                          "capacity": 100,
-                                          "refillRate": 10,
-                                          "windowDuration": null,
-                                          "createdAt": "2026-09-04T00:00:00Z",
-                                          "resource": "/api/orders"
-                                        }
-                                        """)
+                                    {
+                                      "policyId": "orders-policy",
+                                      "name": "Orders Policy",
+                                      "type": "TOKEN_BUCKET",
+                                      "status": "ACTIVE",
+                                      "capacity": 100,
+                                      "refillRate": 10,
+                                      "windowDuration": null,
+                                      "createdAt": "2026-09-04T00:00:00Z",
+                                      "resource": "/api/orders"
+                                    }
+                                    """)
                 )
                 .andExpect(status().isOk())
-                .andExpect(
-                        jsonPath("$.policyId")
-                                .value("orders-policy")
-                )
-                .andExpect(
-                        jsonPath("$.name")
-                                .value("Orders Policy")
-                )
-                .andExpect(
-                        jsonPath("$.type")
-                                .value("TOKEN_BUCKET")
-                )
-                .andExpect(
-                        jsonPath("$.status")
-                                .value("ACTIVE")
-                )
-                .andExpect(
-                        jsonPath("$.capacity")
-                                .value(100)
-                )
-                .andExpect(
-                        jsonPath("$.refillRate")
-                                .value(10)
-                )
-                .andExpect(
-                        jsonPath("$.resource")
-                                .value("/api/orders")
-                );
+                .andExpect(jsonPath("$.policyId").value("orders-policy"))
+                .andExpect(jsonPath("$.name").value("Orders Policy"))
+                .andExpect(jsonPath("$.type").value("TOKEN_BUCKET"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.capacity").value(100))
+                .andExpect(jsonPath("$.refillRate").value(10))
+                .andExpect(jsonPath("$.resource").value("/api/orders"))
+                .andExpect(jsonPath("$.version").value(3));
 
         verify(policyManagementService)
                 .registerPolicy(
@@ -99,6 +81,7 @@ class PolicyControllerTest {
                         any(TrafficPolicy.class)
                 );
     }
+
 
     @Test
     void shouldCreateFixedWindowPolicy() throws Exception {
@@ -315,8 +298,10 @@ class PolicyControllerTest {
         );
     }
 
+
     @Test
     void shouldFindTenantScopedPolicy() throws Exception {
+
         TrafficPolicy policy = new TrafficPolicy(
                 "tenant-policy",
                 "Tenant Policy",
@@ -325,7 +310,8 @@ class PolicyControllerTest {
                 100,
                 10,
                 null,
-                Instant.parse("2026-09-04T00:00:00Z")
+                Instant.parse("2026-09-04T00:00:00Z"),
+                3L
         );
 
         PolicyScope scope = PolicyScope.tenant("tenant-123");
@@ -339,10 +325,12 @@ class PolicyControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.policyId").value("tenant-policy"))
                 .andExpect(jsonPath("$.level").value("TENANT"))
-                .andExpect(jsonPath("$.identifier").value("tenant-123"));
+                .andExpect(jsonPath("$.identifier").value("tenant-123"))
+                .andExpect(jsonPath("$.version").value(3));
 
         verify(policyManagementService).findPolicy(scope);
     }
+
 
     @Test
     void shouldUpdateTenantScopedPolicy() throws Exception {

@@ -59,6 +59,7 @@ class PolicyControllerIntegrationTest {
         assertEquals(5, response.getBody().getCapacity());
         assertEquals(1, response.getBody().getRefillRate());
         assertEquals("/api/policy-test/orders", response.getBody().getResource());
+        assertEquals(1L, response.getBody().getVersion());
     }
 
     @Test
@@ -162,6 +163,7 @@ class PolicyControllerIntegrationTest {
         assertEquals("read-policy", response.getBody().getPolicyId());
         assertEquals(resource, response.getBody().getResource());
         assertEquals(20, response.getBody().getCapacity());
+        assertEquals(1L, response.getBody().getVersion());
     }
 
     @Test
@@ -199,6 +201,7 @@ class PolicyControllerIntegrationTest {
         assertEquals("Updated Policy", response.getBody().getName());
         assertEquals(50, response.getBody().getCapacity());
         assertEquals(resource, response.getBody().getResource());
+        assertEquals(2L, response.getBody().getVersion());
     }
 
     @Test
@@ -266,6 +269,7 @@ class PolicyControllerIntegrationTest {
         assertNotNull(createResponse.getBody());
         assertEquals("tenant-integration-policy", createResponse.getBody().getPolicyId());
         assertEquals(PolicyLevel.TENANT, createResponse.getBody().getLevel());
+        assertEquals(1L, createResponse.getBody().getVersion());
 
         URI retrieveUri = UriComponentsBuilder.fromUriString(scopedUrl)
                 .queryParam("level", "TENANT")
@@ -282,6 +286,7 @@ class PolicyControllerIntegrationTest {
         assertEquals("tenant-integration-policy", retrieveResponse.getBody().getPolicyId());
         assertEquals(100, retrieveResponse.getBody().getCapacity());
         assertEquals("tenant-integration-123", retrieveResponse.getBody().getIdentifier());
+        assertEquals(1L, retrieveResponse.getBody().getVersion());
     }
 
     @Test
@@ -366,6 +371,7 @@ class PolicyControllerIntegrationTest {
                 restTemplate.getForEntity(scopedUri, String.class);
 
         assertEquals(HttpStatus.NOT_FOUND, getResponse.getStatusCode());
+        assertEquals(2L, updateResponse.getBody().getVersion());
     }
 
     private String baseUrl() {

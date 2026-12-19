@@ -208,6 +208,7 @@ public class PolicyController {
                 policy.getRefillRate(),
                 policy.getWindowDuration(),
                 policy.getCreatedAt(),
+                policy.getVersion(),
                 scope.level(),
                 scope.identifier()
         );
@@ -218,6 +219,17 @@ public class PolicyController {
     }
 
     private PolicyResponse toResponse(String resource, TrafficPolicy policy) {
-        return new PolicyResponse(policy.getPolicyId(), policy.getName(), policy.getType(), policy.getStatus(), policy.getCapacity(), policy.getRefillRate(), policy.getWindowDuration(), policy.getCreatedAt(), resource);
+        return new PolicyResponse(
+                policy.getPolicyId(),
+                policy.getName(),
+                policy.getType(),
+                policy.getStatus(),
+                policy.getCapacity(),
+                policy.getRefillRate(),
+                policy.getWindowDuration(),
+                policy.getCreatedAt(),
+                policy.getVersion(),
+                resource
+        );
     }
 }

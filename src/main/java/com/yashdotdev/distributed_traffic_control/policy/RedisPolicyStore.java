@@ -283,6 +283,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 Instant createdAt = policy.getCreatedAt();
                 out.writeLong(createdAt.getEpochSecond());
                 out.writeInt(createdAt.getNano());
+
+                out.writeLong(policy.getVersion());
             }
 
             return java.util.Base64.getEncoder()
@@ -329,6 +331,10 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                         in.readInt()
                 );
 
+                long version = in.available() > 0
+                        ? in.readLong()
+                        : 1L;
+
                 if (in.available() != 0) {
                     throw new IllegalStateException(
                             "Unexpected trailing data in stored traffic policy"
@@ -343,7 +349,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                         capacity,
                         refillRate,
                         window,
-                        createdAt
+                        createdAt,
+                        version
                 );
             }
 
