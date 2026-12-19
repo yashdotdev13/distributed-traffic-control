@@ -454,27 +454,20 @@ class TrafficDecisionEngineTest {
         assertEquals("Traffic policy is inactive", decision.getReason());
     }
 
-    @Test
-    void shouldPropagateRedisConnectionFailureDuringPolicyLookup() {
-        RedisConnectionFailureException redisException =
-                new RedisConnectionFailureException("Redis is unavailable");
 
+    @Test
+    void shouldApplyFailOpenStrategyDuringPolicyLookupFailure() {
         PolicyProvider failingProvider = new PolicyProvider() {
             @Override
             public Optional<TrafficPolicy> findPolicy(TrafficRequest request) {
-                throw redisException;
+                throw new RedisConnectionFailureException("Redis is unavailable");
             }
 
             @Override
             public List<TrafficPolicy> findPolicies(TrafficRequest request) {
-                throw redisException;
+                throw new RedisConnectionFailureException("Redis is unavailable");
             }
         };
-
-        TrafficDecisionEngine engine = new TrafficDecisionEngine(
-                failingProvider,
-                null,
-                null);
 
         TrafficRequest request = new TrafficRequest(
                 "request-redis-failure",
@@ -482,15 +475,20 @@ class TrafficDecisionEngineTest {
                 "/api/orders",
                 Instant.now());
 
-        RedisConnectionFailureException thrown = assertThrows(
-                RedisConnectionFailureException.class,
-                () -> engine.evaluate(request));
+        TrafficDecisionEngine failOpenEngine = new TrafficDecisionEngine(
+                failingProvider, null, null, null, null, null,
+                RedisFailureStrategy.FAIL_OPEN);
 
-        assertSame(redisException, thrown);
+        TrafficDecisionEngine failClosedEngine = new TrafficDecisionEngine(
+                failingProvider, null, null, null, null, null,
+                RedisFailureStrategy.FAIL_CLOSED);
+
+        assertTrue(failOpenEngine.evaluate(request).isAllowed());
+        assertFalse(failClosedEngine.evaluate(request).isAllowed());
     }
 
     @Test
-    void shouldPropagateRedisConnectionFailureDuringTokenConsumption() {
+    void shouldApplyFailOpenStrategyDuringTokenConsumptionFailure() {
         TrafficPolicy policy = new TrafficPolicy(
                 "redis-failure-policy",
                 "Redis Failure Policy",
@@ -500,28 +498,16 @@ class TrafficDecisionEngineTest {
                 10,
                 Instant.now());
 
-        RedisConnectionFailureException redisException =
-                new RedisConnectionFailureException("Redis is unavailable");
-
-        DistributedTokenBucket failingTokenBucket =
-                new DistributedTokenBucket() {
-                    @Override
-                    public long tryConsume(
-                            GlobalCapacityKey capacityKey,
-                            long capacity,
-                            long refillRate,
-                            Instant currentTime) {
-                        throw redisException;
-                    }
-                };
-
-        TrafficDecisionEngine engine = new TrafficDecisionEngine(
-                new InMemoryPolicyProvider(policy),
-                new InMemoryQuotaCoordinator(),
-                null,
-                null,
-                null,
-                failingTokenBucket);
+        DistributedTokenBucket failingTokenBucket = new DistributedTokenBucket() {
+            @Override
+            public long tryConsume(
+                    GlobalCapacityKey capacityKey,
+                    long capacity,
+                    long refillRate,
+                    Instant currentTime) {
+                throw new RedisConnectionFailureException("Redis is unavailable");
+            }
+        };
 
         TrafficRequest request = new TrafficRequest(
                 "request-redis-failure",
@@ -529,15 +515,24 @@ class TrafficDecisionEngineTest {
                 "/api/orders",
                 Instant.now());
 
-        RedisConnectionFailureException thrown = assertThrows(
-                RedisConnectionFailureException.class,
-                () -> engine.evaluate(request));
+        TrafficDecisionEngine failOpenEngine = new TrafficDecisionEngine(
+                new InMemoryPolicyProvider(policy),
+                new InMemoryQuotaCoordinator(),
+                null, null, null, failingTokenBucket,
+                RedisFailureStrategy.FAIL_OPEN);
 
-        assertSame(redisException, thrown);
+        TrafficDecisionEngine failClosedEngine = new TrafficDecisionEngine(
+                new InMemoryPolicyProvider(policy),
+                new InMemoryQuotaCoordinator(),
+                null, null, null, failingTokenBucket,
+                RedisFailureStrategy.FAIL_CLOSED);
+
+        assertTrue(failOpenEngine.evaluate(request).isAllowed());
+        assertFalse(failClosedEngine.evaluate(request).isAllowed());
     }
 
     @Test
-    void shouldPropagateRedisConnectionFailureDuringQuotaConsumption() {
+    void shouldApplyFailOpenStrategyDuringQuotaConsumptionFailure() {
         TrafficPolicy policy = new TrafficPolicy(
                 "redis-quota-failure-policy",
                 "Redis Quota Failure Policy",
@@ -548,17 +543,9 @@ class TrafficDecisionEngineTest {
                 Duration.ofMinutes(1),
                 Instant.now());
 
-        RedisConnectionFailureException redisException =
-                new RedisConnectionFailureException("Redis is unavailable");
-
         QuotaCoordinator failingQuotaCoordinator = (quotaKey, trafficPolicy) -> {
-            throw redisException;
+            throw new RedisConnectionFailureException("Redis is unavailable");
         };
-
-        TrafficDecisionEngine engine = new TrafficDecisionEngine(
-                new InMemoryPolicyProvider(policy),
-                failingQuotaCoordinator,
-                null);
 
         TrafficRequest request = new TrafficRequest(
                 "request-quota-failure",
@@ -566,12 +553,22 @@ class TrafficDecisionEngineTest {
                 "/api/orders",
                 Instant.now());
 
-        RedisConnectionFailureException thrown = assertThrows(
-                RedisConnectionFailureException.class,
-                () -> engine.evaluate(request));
+        TrafficDecisionEngine failOpenEngine = new TrafficDecisionEngine(
+                new InMemoryPolicyProvider(policy),
+                failingQuotaCoordinator,
+                null, null, null, null,
+                RedisFailureStrategy.FAIL_OPEN);
 
-        assertSame(redisException, thrown);
+        TrafficDecisionEngine failClosedEngine = new TrafficDecisionEngine(
+                new InMemoryPolicyProvider(policy),
+                failingQuotaCoordinator,
+                null, null, null, null,
+                RedisFailureStrategy.FAIL_CLOSED);
+
+        assertTrue(failOpenEngine.evaluate(request).isAllowed());
+        assertFalse(failClosedEngine.evaluate(request).isAllowed());
     }
+
 
 
     private TrafficDecisionEngine createTrafficDecisionEngine(

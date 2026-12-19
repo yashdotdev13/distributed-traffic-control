@@ -43,7 +43,10 @@ import java.util.Map;
 
 @Configuration
 @Import(AllocationStrategyConfiguration.class)
-@EnableConfigurationProperties(RedisKeyProperties.class)
+@EnableConfigurationProperties({
+        RedisKeyProperties.class,
+        FailureHandlingProperties.class
+})
 public class TrafficControlConfiguration {
 
     @Bean
@@ -130,14 +133,17 @@ public class TrafficControlConfiguration {
             CapacityAllocator capacityAllocator,
             TrafficControlMetrics trafficControlMetrics,
             ObservationRegistry observationRegistry,
-            DistributedTokenBucket distributedTokenBucket) {
+            DistributedTokenBucket distributedTokenBucket,
+            FailureHandlingProperties failureHandlingProperties) {
+
         return new TrafficDecisionEngine(
                 policyProvider,
                 quotaCoordinator,
                 capacityAllocator,
                 trafficControlMetrics,
                 observationRegistry,
-                distributedTokenBucket);
+                distributedTokenBucket,
+                failureHandlingProperties.getRedisStrategy());
     }
 
     @Bean
