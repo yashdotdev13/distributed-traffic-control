@@ -33,16 +33,15 @@ public class DefaultPolicyManagementService implements PolicyManagementService {
 
     @Override
     public TrafficPolicy updatePolicy(String resource, TrafficPolicy policy) {
-        Optional<TrafficPolicy> existingPolicy = policyStore.findPolicy(resource);
+        TrafficPolicy existingPolicy = policyStore.findPolicy(resource)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "No policy registered for resource: " + resource
+                ));
 
-        if (existingPolicy.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "No policy registered for resource: " + resource
-            );
-        }
+        TrafficPolicy updatedPolicy = policy.withVersion(existingPolicy.getVersion() + 1);
 
-        policyStore.registerPolicy(resource, policy);
-        return policy;
+        policyStore.registerPolicy(resource, updatedPolicy);
+        return updatedPolicy;
     }
 
     @Override
@@ -88,14 +87,13 @@ public class DefaultPolicyManagementService implements PolicyManagementService {
 
     @Override
     public TrafficPolicy updatePolicy(PolicyScope scope, TrafficPolicy policy) {
-        Optional<TrafficPolicy> existingPolicy = policyStore.findPolicy(scope);
+        TrafficPolicy existingPolicy = policyStore.findPolicy(scope)
+                .orElseThrow(() -> new PolicyNotFoundException(scope.toString()));
 
-        if (existingPolicy.isEmpty()) {
-            throw new PolicyNotFoundException(scope.toString());
-        }
+        TrafficPolicy updatedPolicy = policy.withVersion(existingPolicy.getVersion() + 1);
 
-        policyStore.registerPolicy(scope, policy);
-        return policy;
+        policyStore.registerPolicy(scope, updatedPolicy);
+        return updatedPolicy;
     }
 
     @Override

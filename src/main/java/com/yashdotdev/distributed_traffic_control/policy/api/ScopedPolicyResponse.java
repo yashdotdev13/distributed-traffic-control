@@ -21,6 +21,7 @@ public class ScopedPolicyResponse {
     private long refillRate;
     private Duration windowDuration;
     private Instant createdAt;
+    private long version;
     private PolicyLevel level;
     private String identifier;
 }

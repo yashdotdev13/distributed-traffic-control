@@ -78,6 +78,7 @@ class DefaultPolicyManagementServiceTest {
         assertEquals(original.getRefillRate(), result.getRefillRate());
         assertEquals(original.getWindowDuration(), result.getWindowDuration());
         assertEquals(original.getCreatedAt(), result.getCreatedAt());
+        assertEquals(2L, result.getVersion());
         assertSame(result, provider.findPolicy("/api/orders").orElseThrow());
     }
 
@@ -93,6 +94,7 @@ class DefaultPolicyManagementServiceTest {
         assertEquals(PolicyStatus.INACTIVE, result.getStatus());
         assertEquals(PolicyStatus.INACTIVE,
                 provider.findPolicy("/api/orders").orElseThrow().getStatus());
+        assertEquals(2L, result.getVersion());
     }
 
     @Test
@@ -108,6 +110,8 @@ class DefaultPolicyManagementServiceTest {
         assertEquals(PolicyStatus.ACTIVE, second.getStatus());
         assertEquals(first.getPolicyId(), second.getPolicyId());
         assertEquals(first.getCreatedAt(), second.getCreatedAt());
+        assertEquals(1L, first.getVersion());
+        assertEquals(1L, second.getVersion());
     }
 
     @Test
@@ -121,6 +125,7 @@ class DefaultPolicyManagementServiceTest {
         TrafficPolicy second = service.deactivatePolicy("/api/orders");
 
         assertEquals(PolicyStatus.INACTIVE, second.getStatus());
+        assertEquals(2L, second.getVersion());
     }
 
     @Test
@@ -168,6 +173,7 @@ class DefaultPolicyManagementServiceTest {
 
         assertEquals("Updated User Policy", result.getName());
         assertEquals(100, service.findPolicy(scope).orElseThrow().getCapacity());
+        assertEquals(2L, result.getVersion());
     }
 
     @Test
@@ -227,6 +233,35 @@ class DefaultPolicyManagementServiceTest {
         service.removePolicy(scope);
 
         assertTrue(service.findPolicy(scope).isEmpty());
+    }
+
+
+    @Test
+    void shouldIncrementVersionWhenUpdatingExistingResourcePolicy() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        DefaultPolicyManagementService service = new DefaultPolicyManagementService(provider);
+
+        service.registerPolicy(
+                "/api/orders",
+                createPolicy("orders-policy", TrafficPolicyType.TOKEN_BUCKET)
+        );
+
+        TrafficPolicy updated = new TrafficPolicy(
+                "orders-policy",
+                "Updated Orders Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                20,
+                Duration.ofMinutes(1),
+                CREATED_AT
+        );
+
+        TrafficPolicy result = service.updatePolicy("/api/orders", updated);
+
+        assertEquals(2L, result.getVersion());
+        assertEquals(2L, service.findPolicy("/api/orders").orElseThrow().getVersion());
+        assertEquals(100L, result.getCapacity());
     }
 
 }

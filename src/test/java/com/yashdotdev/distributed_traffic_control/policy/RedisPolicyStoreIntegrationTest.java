@@ -15,7 +15,10 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -699,7 +702,73 @@ class RedisPolicyStoreIntegrationTest {
                         .toList());
     }
 
+    @Test
+    void shouldPersistPolicyVersionAcrossStoreInstances() {
+        RedisPolicyStore firstStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
 
+        RedisPolicyStore secondStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        String resource = "/api/version-test";
+
+        TrafficPolicy policy = new TrafficPolicy(
+                "version-policy",
+                "Version Test Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                null,
+                Instant.now(),
+                5
+        );
+
+        firstStore.registerPolicy(resource, policy);
+
+        TrafficPolicy storedPolicy = secondStore.findPolicy(resource)
+                .orElseThrow();
+
+        assertEquals(5, storedPolicy.getVersion());
+    }
+
+    @Test
+    void shouldDefaultToVersionOneForLegacyStoredPolicy() throws Exception {
+        String resource = "/api/legacy-version-test";
+
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+
+        try (DataOutputStream out = new DataOutputStream(bytes)) {
+            out.writeUTF("legacy-policy");
+            out.writeUTF("Legacy Policy");
+            out.writeUTF(TrafficPolicyType.TOKEN_BUCKET.name());
+            out.writeUTF(PolicyStatus.ACTIVE.name());
+            out.writeLong(100);
+            out.writeLong(10);
+
+            out.writeBoolean(false);
+
+            Instant createdAt = Instant.parse("2026-01-01T10:00:00Z");
+            out.writeLong(createdAt.getEpochSecond());
+            out.writeInt(createdAt.getNano());
+        }
+
+        String legacyValue = Base64.getEncoder()
+                .encodeToString(bytes.toByteArray());
+
+        redisTemplate.opsForValue().set(
+                redisKeyBuilder.resourcePolicyKey(resource),
+                legacyValue
+        );
+
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        TrafficPolicy storedPolicy = store.findPolicy(resource).orElseThrow();
+
+        assertEquals("legacy-policy", storedPolicy.getPolicyId());
+        assertEquals(1L, storedPolicy.getVersion());
+    }
 
     private TrafficPolicy createTestPolicy(String policyId) {
         return new TrafficPolicy(
