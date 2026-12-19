@@ -74,4 +74,52 @@ public class DefaultPolicyManagementService implements PolicyManagementService {
     public void setDefaultPolicy(TrafficPolicy policy) {
         policyStore.setDefaultPolicy(policy);
     }
+
+    @Override
+    public TrafficPolicy registerPolicy(PolicyScope scope, TrafficPolicy policy) {
+        policyStore.registerPolicy(scope, policy);
+        return policy;
+    }
+
+    @Override
+    public Optional<TrafficPolicy> findPolicy(PolicyScope scope) {
+        return policyStore.findPolicy(scope);
+    }
+
+    @Override
+    public TrafficPolicy updatePolicy(PolicyScope scope, TrafficPolicy policy) {
+        Optional<TrafficPolicy> existingPolicy = policyStore.findPolicy(scope);
+
+        if (existingPolicy.isEmpty()) {
+            throw new PolicyNotFoundException(scope.toString());
+        }
+
+        policyStore.registerPolicy(scope, policy);
+        return policy;
+    }
+
+    @Override
+    public TrafficPolicy activatePolicy(PolicyScope scope) {
+        return changePolicyStatus(scope, PolicyStatus.ACTIVE);
+    }
+
+    @Override
+    public TrafficPolicy deactivatePolicy(PolicyScope scope) {
+        return changePolicyStatus(scope, PolicyStatus.INACTIVE);
+    }
+
+    private TrafficPolicy changePolicyStatus(PolicyScope scope, PolicyStatus status) {
+        TrafficPolicy policy = policyStore.findPolicy(scope)
+                .orElseThrow(() -> new PolicyNotFoundException(scope.toString()));
+
+        TrafficPolicy updatedPolicy = policy.withStatus(status);
+        policyStore.registerPolicy(scope, updatedPolicy);
+
+        return updatedPolicy;
+    }
+
+    @Override
+    public void removePolicy(PolicyScope scope) {
+        policyStore.removePolicy(scope);
+    }
 }

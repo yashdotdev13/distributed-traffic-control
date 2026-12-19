@@ -27,4 +27,5 @@ public interface PolicyStore {
     Optional<TrafficPolicy> findPolicy(PolicyScope scope);
 
     void removePolicy(PolicyScope scope);
+
 }

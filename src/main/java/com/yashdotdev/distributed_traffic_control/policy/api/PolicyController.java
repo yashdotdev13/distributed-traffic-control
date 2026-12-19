@@ -1,13 +1,10 @@
 package com.yashdotdev.distributed_traffic_control.policy.api;
 
-import com.yashdotdev.distributed_traffic_control.policy.PolicyManagementService;
-import com.yashdotdev.distributed_traffic_control.policy.PolicyRegistration;
-import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
+import com.yashdotdev.distributed_traffic_control.policy.*;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import com.yashdotdev.distributed_traffic_control.policy.PolicyNotFoundException;
 
 import java.util.List;
 
@@ -85,6 +82,136 @@ public class PolicyController {
         }
     }
 
+    @PostMapping("/scoped")
+    public ResponseEntity<ScopedPolicyResponse> createScopedPolicy(
+            @Valid @RequestBody ScopedPolicyCreateRequest request) {
+
+        try {
+            PolicyScope scope = new PolicyScope(request.getLevel(), request.getIdentifier());
+            TrafficPolicy policy = toPolicy(request);
+
+            TrafficPolicy registeredPolicy =
+                    policyManagementService.registerPolicy(scope, policy);
+
+            return ResponseEntity.ok(toScopedResponse(scope, registeredPolicy));
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().build();
+        }
+    }
+
+    @GetMapping("/scoped")
+    public ResponseEntity<ScopedPolicyResponse> getScopedPolicy(
+            @RequestParam PolicyLevel level,
+            @RequestParam(required = false) String identifier) {
+
+        try {
+            PolicyScope scope = new PolicyScope(level, identifier);
+
+            return policyManagementService.findPolicy(scope)
+                    .map(policy -> ResponseEntity.ok(toScopedResponse(scope, policy)))
+                    .orElseGet(() -> ResponseEntity.notFound().build());
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().build();
+        }
+    }
+
+    @PutMapping("/scoped")
+    public ResponseEntity<ScopedPolicyResponse> updateScopedPolicy(
+            @RequestParam PolicyLevel level,
+            @RequestParam(required = false) String identifier,
+            @Valid @RequestBody ScopedPolicyCreateRequest request) {
+
+        try {
+            PolicyScope scope = new PolicyScope(level, identifier);
+            TrafficPolicy policy = toPolicy(request);
+
+            TrafficPolicy updatedPolicy =
+                    policyManagementService.updatePolicy(scope, policy);
+
+            return ResponseEntity.ok(toScopedResponse(scope, updatedPolicy));
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().build();
+        } catch (PolicyNotFoundException exception) {
+            return ResponseEntity.notFound().build();
+        }
+    }
+
+    @DeleteMapping("/scoped")
+    public ResponseEntity<Void> removeScopedPolicy(
+            @RequestParam PolicyLevel level,
+            @RequestParam(required = false) String identifier) {
+
+        try {
+            PolicyScope scope = new PolicyScope(level, identifier);
+            policyManagementService.removePolicy(scope);
+            return ResponseEntity.noContent().build();
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().build();
+        }
+    }
+
+    @PostMapping("/scoped/activate")
+    public ResponseEntity<ScopedPolicyResponse> activateScopedPolicy(
+            @RequestParam PolicyLevel level,
+            @RequestParam(required = false) String identifier) {
+
+        try {
+            PolicyScope scope = new PolicyScope(level, identifier);
+            TrafficPolicy policy = policyManagementService.activatePolicy(scope);
+            return ResponseEntity.ok(toScopedResponse(scope, policy));
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().build();
+        } catch (PolicyNotFoundException exception) {
+            return ResponseEntity.notFound().build();
+        }
+    }
+
+    @PostMapping("/scoped/deactivate")
+    public ResponseEntity<ScopedPolicyResponse> deactivateScopedPolicy(
+            @RequestParam PolicyLevel level,
+            @RequestParam(required = false) String identifier) {
+
+        try {
+            PolicyScope scope = new PolicyScope(level, identifier);
+            TrafficPolicy policy = policyManagementService.deactivatePolicy(scope);
+            return ResponseEntity.ok(toScopedResponse(scope, policy));
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().build();
+        } catch (PolicyNotFoundException exception) {
+            return ResponseEntity.notFound().build();
+        }
+    }
+
+    private TrafficPolicy toPolicy(ScopedPolicyCreateRequest request) {
+        return new TrafficPolicy(
+                request.getPolicyId(),
+                request.getName(),
+                request.getType(),
+                request.getStatus(),
+                request.getCapacity(),
+                request.getRefillRate(),
+                request.getWindowDuration(),
+                request.getCreatedAt()
+        );
+    }
+
+    private ScopedPolicyResponse toScopedResponse(
+            PolicyScope scope,
+            TrafficPolicy policy) {
+
+        return new ScopedPolicyResponse(
+                policy.getPolicyId(),
+                policy.getName(),
+                policy.getType(),
+                policy.getStatus(),
+                policy.getCapacity(),
+                policy.getRefillRate(),
+                policy.getWindowDuration(),
+                policy.getCreatedAt(),
+                scope.level(),
+                scope.identifier()
+        );
+    }
 
     private TrafficPolicy toPolicy(PolicyCreateRequest request) {
         return new TrafficPolicy(request.getPolicyId(), request.getName(), request.getType(), request.getStatus(), request.getCapacity(), request.getRefillRate(), request.getWindowDuration(), request.getCreatedAt());
