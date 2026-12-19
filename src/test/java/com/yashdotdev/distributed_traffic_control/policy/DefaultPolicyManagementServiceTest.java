@@ -9,6 +9,9 @@ import java.time.Duration;
 import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.*;
+
 class DefaultPolicyManagementServiceTest {
 
     private static final Instant CREATED_AT = Instant.parse("2026-09-03T00:00:00Z");
@@ -264,4 +267,290 @@ class DefaultPolicyManagementServiceTest {
         assertEquals(100L, result.getCapacity());
     }
 
+    @Test
+    void shouldPublishEventWhenResourcePolicyIsCreated() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        PolicyChangePublisher publisher = mock(PolicyChangePublisher.class);
+
+        DefaultPolicyManagementService service =
+                new DefaultPolicyManagementService(provider, publisher);
+
+        TrafficPolicy policy = createPolicy(
+                "orders-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.registerPolicy("/api/orders", policy);
+
+        verify(publisher).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.CREATED
+                        && event.resource().equals("/api/orders")
+                        && event.policyId().equals("orders-policy")
+                        && event.version() == 1L
+        ));
+    }
+
+    @Test
+    void shouldPublishUpdatedEventWhenResourcePolicyIsUpdated() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        PolicyChangePublisher publisher = mock(PolicyChangePublisher.class);
+
+        DefaultPolicyManagementService service =
+                new DefaultPolicyManagementService(provider, publisher);
+
+        TrafficPolicy original = createPolicy(
+                "orders-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.registerPolicy("/api/orders", original);
+
+        TrafficPolicy updated = createPolicy(
+                "orders-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.updatePolicy("/api/orders", updated);
+
+        verify(publisher).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.UPDATED
+                        && "/api/orders".equals(event.resource())
+                        && "orders-policy".equals(event.policyId())
+                        && event.version() == 2L
+        ));
+    }
+
+    @Test
+    void shouldPublishActivatedAndDeactivatedEvents() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        PolicyChangePublisher publisher = mock(PolicyChangePublisher.class);
+
+        DefaultPolicyManagementService service =
+                new DefaultPolicyManagementService(provider, publisher);
+
+        TrafficPolicy policy = createPolicy(
+                "orders-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.registerPolicy("/api/orders", policy);
+
+        service.deactivatePolicy("/api/orders");
+        service.activatePolicy("/api/orders");
+
+        verify(publisher).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.DEACTIVATED
+                        && "/api/orders".equals(event.resource())
+        ));
+
+        verify(publisher).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.ACTIVATED
+                        && "/api/orders".equals(event.resource())
+        ));
+    }
+
+    @Test
+    void shouldNotPublishEventWhenPolicyStatusDoesNotChange() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        PolicyChangePublisher publisher = mock(PolicyChangePublisher.class);
+
+        DefaultPolicyManagementService service =
+                new DefaultPolicyManagementService(provider, publisher);
+
+        TrafficPolicy policy = createPolicy(
+                "orders-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.registerPolicy("/api/orders", policy);
+
+        service.activatePolicy("/api/orders");
+
+        verify(publisher, never()).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.ACTIVATED
+        ));
+    }
+
+    @Test
+    void shouldPublishDeletedEventWhenResourcePolicyIsRemoved() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        PolicyChangePublisher publisher = mock(PolicyChangePublisher.class);
+
+        DefaultPolicyManagementService service =
+                new DefaultPolicyManagementService(provider, publisher);
+
+        TrafficPolicy policy = createPolicy(
+                "orders-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.registerPolicy("/api/orders", policy);
+        service.removePolicy("/api/orders");
+
+        verify(publisher).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.DELETED
+                        && "/api/orders".equals(event.resource())
+                        && "orders-policy".equals(event.policyId())
+                        && event.version() == 1L
+        ));
+    }
+
+    @Test
+    void shouldPublishDefaultUpdatedEventWhenDefaultPolicyIsSet() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        PolicyChangePublisher publisher = mock(PolicyChangePublisher.class);
+
+        DefaultPolicyManagementService service =
+                new DefaultPolicyManagementService(provider, publisher);
+
+        TrafficPolicy policy = createPolicy(
+                "default-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.setDefaultPolicy(policy);
+
+        verify(publisher).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.DEFAULT_UPDATED
+                        && event.scope() == null
+                        && event.resource() == null
+                        && "default-policy".equals(event.policyId())
+                        && event.version() == 1L
+        ));
+    }
+
+    @Test
+    void shouldPublishEventWhenScopedPolicyIsCreated() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        PolicyChangePublisher publisher = mock(PolicyChangePublisher.class);
+
+        DefaultPolicyManagementService service =
+                new DefaultPolicyManagementService(provider, publisher);
+
+        PolicyScope scope = PolicyScope.tenant("tenant-123");
+
+        TrafficPolicy policy = createPolicy(
+                "tenant-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.registerPolicy(scope, policy);
+
+        verify(publisher).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.CREATED
+                        && scope.equals(event.scope())
+                        && event.resource() == null
+                        && "tenant-policy".equals(event.policyId())
+                        && event.version() == 1L
+        ));
+    }
+
+    @Test
+    void shouldPublishUpdatedEventWhenScopedPolicyIsUpdated() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        PolicyChangePublisher publisher = mock(PolicyChangePublisher.class);
+
+        DefaultPolicyManagementService service =
+                new DefaultPolicyManagementService(provider, publisher);
+
+        PolicyScope scope = PolicyScope.tenant("tenant-123");
+
+        TrafficPolicy original = createPolicy(
+                "tenant-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.registerPolicy(scope, original);
+
+        TrafficPolicy updated = createPolicy(
+                "tenant-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.updatePolicy(scope, updated);
+
+        verify(publisher).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.UPDATED
+                        && scope.equals(event.scope())
+                        && event.resource() == null
+                        && "tenant-policy".equals(event.policyId())
+                        && event.version() == 2L
+        ));
+    }
+
+    @Test
+    void shouldPublishActivatedAndDeactivatedEventsForScopedPolicy() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        PolicyChangePublisher publisher = mock(PolicyChangePublisher.class);
+
+        DefaultPolicyManagementService service =
+                new DefaultPolicyManagementService(provider, publisher);
+
+        PolicyScope scope = PolicyScope.tenant("tenant-123");
+
+        TrafficPolicy policy = createPolicy(
+                "tenant-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.registerPolicy(scope, policy);
+
+        service.deactivatePolicy(scope);
+        service.activatePolicy(scope);
+
+        verify(publisher).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.DEACTIVATED
+                        && scope.equals(event.scope())
+                        && event.resource() == null
+        ));
+
+        verify(publisher).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.ACTIVATED
+                        && scope.equals(event.scope())
+                        && event.resource() == null
+        ));
+    }
+
+    @Test
+    void shouldPublishDeletedEventWhenScopedPolicyIsRemoved() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        PolicyChangePublisher publisher = mock(PolicyChangePublisher.class);
+
+        DefaultPolicyManagementService service =
+                new DefaultPolicyManagementService(provider, publisher);
+
+        PolicyScope scope = PolicyScope.tenant("tenant-123");
+
+        TrafficPolicy policy = createPolicy(
+                "tenant-policy",
+                TrafficPolicyType.TOKEN_BUCKET
+        );
+
+        service.registerPolicy(scope, policy);
+        service.removePolicy(scope);
+
+        verify(publisher).publish(argThat(event ->
+                event.changeType() == PolicyChangeType.DELETED
+                        && scope.equals(event.scope())
+                        && event.resource() == null
+                        && "tenant-policy".equals(event.policyId())
+                        && event.version() == 1L
+        ));
+    }
+
+    @Test
+    void shouldNotPublishEventWhenPolicyDoesNotExist() {
+        InMemoryPolicyProvider provider = new InMemoryPolicyProvider();
+        PolicyChangePublisher publisher = mock(PolicyChangePublisher.class);
+
+        DefaultPolicyManagementService service =
+                new DefaultPolicyManagementService(provider, publisher);
+
+        assertThrows(
+                PolicyNotFoundException.class,
+                () -> service.removePolicy("/api/missing")
+        );
+
+        verifyNoInteractions(publisher);
+    }
 }
