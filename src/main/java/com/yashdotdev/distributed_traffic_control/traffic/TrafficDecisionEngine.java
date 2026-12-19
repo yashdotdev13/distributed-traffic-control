@@ -15,6 +15,7 @@ import com.yashdotdev.distributed_traffic_control.quota.QuotaKey;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
+import org.springframework.dao.DataAccessException;
 
 import java.util.List;
 import java.util.Optional;
@@ -27,6 +28,7 @@ public class TrafficDecisionEngine {
     private final TrafficControlMetrics metrics;
     private final ObservationRegistry observationRegistry;
     private final DistributedTokenBucket distributedTokenBucket;
+    private final RedisFailureStrategy redisFailureStrategy;
 
     public TrafficDecisionEngine(
             PolicyProvider policyProvider,
@@ -62,21 +64,62 @@ public class TrafficDecisionEngine {
             TrafficControlMetrics metrics,
             ObservationRegistry observationRegistry,
             DistributedTokenBucket distributedTokenBucket) {
+        this(
+                policyProvider,
+                quotaCoordinator,
+                capacityAllocator,
+                metrics,
+                observationRegistry,
+                distributedTokenBucket,
+                RedisFailureStrategy.FAIL_CLOSED);
+    }
+
+    public TrafficDecisionEngine(
+            PolicyProvider policyProvider,
+            QuotaCoordinator quotaCoordinator,
+            CapacityAllocator capacityAllocator,
+            TrafficControlMetrics metrics,
+            ObservationRegistry observationRegistry,
+            DistributedTokenBucket distributedTokenBucket,
+            RedisFailureStrategy redisFailureStrategy) {
+
         this.policyProvider = policyProvider;
         this.quotaCoordinator = quotaCoordinator;
         this.capacityAllocator = capacityAllocator;
         this.metrics = metrics;
         this.observationRegistry = observationRegistry;
         this.distributedTokenBucket = distributedTokenBucket;
+        this.redisFailureStrategy = redisFailureStrategy;
     }
 
     public TrafficDecision evaluate(TrafficRequest request) {
-        return observe("traffic.decision", () -> evaluateDecision(request));
-    }
+        try {
+            return observe(
+                    "traffic.decision",
+                    () -> evaluateDecision(request));
+        }
+        catch (DataAccessException exception) {
+            if (redisFailureStrategy == RedisFailureStrategy.FAIL_OPEN) {
+                recordAllowed();
 
+                return new TrafficDecision(
+                        TrafficDecisionStatus.ALLOWED,
+                        "Request allowed due to Redis failure (fail-open)",
+                        0);
+            }
+
+            recordRejected();
+
+            return new TrafficDecision(
+                    TrafficDecisionStatus.REJECTED,
+                    "Request rejected due to Redis failure (fail-closed)",
+                    0);
+        }
+    }
 
     private TrafficDecision evaluateDecision(TrafficRequest request) {
         Timer.Sample timer = null;
+
         if (metrics != null) {
             timer = metrics.startDecisionTimer();
         }
@@ -88,6 +131,7 @@ public class TrafficDecisionEngine {
 
             if (policies.isEmpty()) {
                 recordRejected();
+
                 return new TrafficDecision(
                         TrafficDecisionStatus.REJECTED,
                         "No traffic policy found",
@@ -110,12 +154,14 @@ public class TrafficDecisionEngine {
             }
 
             recordAllowed();
+
             return new TrafficDecision(
                     TrafficDecisionStatus.ALLOWED,
                     "Request allowed",
                     remainingCapacity);
 
-        } finally {
+        }
+        finally {
             if (timer != null) {
                 metrics.recordDecisionDuration(timer);
             }
@@ -139,6 +185,7 @@ public class TrafficDecisionEngine {
                 request.getResource());
 
         if (trafficPolicy.getType() == TrafficPolicyType.TOKEN_BUCKET) {
+
             if (distributedTokenBucket == null) {
                 throw new IllegalStateException(
                         "Distributed token bucket is required for TOKEN_BUCKET policies");
@@ -164,6 +211,7 @@ public class TrafficDecisionEngine {
             }
 
             recordQuotaExhausted();
+
             return new TrafficDecision(
                     TrafficDecisionStatus.REJECTED,
                     "Traffic quota exhausted",
@@ -190,6 +238,7 @@ public class TrafficDecisionEngine {
 
         if (lease.isEmpty()) {
             recordLeaseAllocationFailure();
+
             return new TrafficDecision(
                     TrafficDecisionStatus.REJECTED,
                     "Traffic quota exhausted",
@@ -217,7 +266,6 @@ public class TrafficDecisionEngine {
                 leaseConsumptionResult.getRemainingCapacity());
     }
 
-
     private <T> T observe(
             String name,
             java.util.function.Supplier<T> operation) {
@@ -235,26 +283,31 @@ public class TrafficDecisionEngine {
             metrics.recordAllowed();
         }
     }
+
     private void recordRejected() {
         if (metrics != null) {
             metrics.recordRejected();
         }
     }
+
     private void recordQuotaExhausted() {
         if (metrics != null) {
             metrics.recordQuotaExhausted();
         }
     }
+
     private void recordLeaseAllocationAttempt() {
         if (metrics != null) {
             metrics.recordLeaseAllocationAttempt();
         }
     }
+
     private void recordLeaseAllocationSuccess() {
         if (metrics != null) {
             metrics.recordLeaseAllocationSuccess();
         }
     }
+
     private void recordLeaseAllocationFailure() {
         if (metrics != null) {
             metrics.recordLeaseAllocationFailure();
