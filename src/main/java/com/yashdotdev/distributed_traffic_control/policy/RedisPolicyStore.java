@@ -14,8 +14,15 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class RedisPolicyStore implements PolicyStore, PolicyProvider {
+
+    private static final long CACHE_TTL_NANOS = Duration.ofSeconds(30).toNanos();
+
+    private static final int MAX_CACHE_SIZE = 10_000;
+
+    private final Map<String, CacheEntry> policyCache = new ConcurrentHashMap<>();
 
     private final StringRedisTemplate redisTemplate;
 
@@ -50,6 +57,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 redisKeyBuilder.resourceIndexKey(),
                 resource
         );
+
+        clearCache();
     }
 
     @Override
@@ -84,6 +93,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 redisKeyBuilder.resourceIndexKey(),
                 resource
         );
+
+        clearCache();
     }
 
     @Override
@@ -94,6 +105,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 redisKeyBuilder.defaultPolicyKey(),
                 serialize(policy)
         );
+
+        clearCache();
     }
 
     /**
@@ -107,6 +120,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 redisKeyBuilder.defaultPolicyKey(),
                 serialize(policy)
         );
+
+        clearCache();
     }
 
     @Override
@@ -127,6 +142,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 subjectKey(subject, resource),
                 serialize(policy)
         );
+
+        clearCache();
     }
 
     public Optional<TrafficPolicy> findPolicy(
@@ -144,6 +161,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         validateResource(resource);
 
         redisTemplate.delete(subjectKey(subject, resource));
+
+        clearCache();
     }
 
     @Override
@@ -175,6 +194,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         String key = hierarchicalPolicyKey(scope);
 
         redisTemplate.opsForValue().set(key, serialize(policy));
+
+        clearCache();
     }
 
     @Override
@@ -189,6 +210,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         Objects.requireNonNull(scope, "scope must not be null");
 
         redisTemplate.delete(hierarchicalPolicyKey(scope));
+
+        clearCache();
     }
 
 
@@ -245,11 +268,47 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
     }
 
     private Optional<TrafficPolicy> readPolicy(String key) {
+        long now = System.nanoTime();
+
+        CacheEntry cached = policyCache.get(key);
+
+        if (cached != null) {
+            if (now < cached.expiresAtNanos()) {
+                return cached.policy();
+            }
+
+            policyCache.remove(key, cached);
+        }
+
         String value = redisTemplate.opsForValue().get(key);
 
-        return value == null
+        Optional<TrafficPolicy> policy = value == null
                 ? Optional.empty()
                 : Optional.of(deserialize(value));
+
+        if (policyCache.size() >= MAX_CACHE_SIZE) {
+            policyCache.clear();
+        }
+
+        policyCache.put(
+                key,
+                new CacheEntry(policy, now + CACHE_TTL_NANOS)
+        );
+
+        return policy;
+    }
+
+    /**
+     * Clears cached policies after local or remote policy changes.
+     */
+    public void clearCache() {
+        policyCache.clear();
+    }
+
+    private record CacheEntry(
+            Optional<TrafficPolicy> policy,
+            long expiresAtNanos
+    ) {
     }
 
     private String resourceKey(String resource) {

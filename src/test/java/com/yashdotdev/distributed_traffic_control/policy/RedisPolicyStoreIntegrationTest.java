@@ -770,6 +770,104 @@ class RedisPolicyStoreIntegrationTest {
         assertEquals(1L, storedPolicy.getVersion());
     }
 
+    @Test
+    void shouldInvalidateCacheAfterLocalPolicyUpdate() {
+        RedisPolicyStore store = new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+        String resource = "/api/cache/" + UUID.randomUUID();
+
+        TrafficPolicy firstPolicy = new TrafficPolicy(
+                "first-" + UUID.randomUUID(),
+                "First Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                Instant.now()
+        );
+
+        TrafficPolicy updatedPolicy = new TrafficPolicy(
+                "updated-" + UUID.randomUUID(),
+                "Updated Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                200,
+                20,
+                Instant.now()
+        );
+
+        store.registerPolicy(resource, firstPolicy);
+
+        assertEquals(
+                firstPolicy.getPolicyId(),
+                store.findPolicy(resource).orElseThrow().getPolicyId()
+        );
+
+        store.registerPolicy(resource, updatedPolicy);
+
+        assertEquals(
+                updatedPolicy.getPolicyId(),
+                store.findPolicy(resource).orElseThrow().getPolicyId()
+        );
+    }
+
+    @Test
+    void shouldInvalidateCacheWhenPolicyChangeEventIsReceived() {
+        RedisPolicyStore store = new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+        RedisPolicyCacheInvalidationListener listener =
+                new RedisPolicyCacheInvalidationListener(store);
+
+        String resource = "/api/cache/" + UUID.randomUUID();
+
+        TrafficPolicy firstPolicy = new TrafficPolicy(
+                "first-" + UUID.randomUUID(),
+                "First Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                Instant.now()
+        );
+
+        TrafficPolicy updatedPolicy = new TrafficPolicy(
+                "updated-" + UUID.randomUUID(),
+                "Updated Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                200,
+                20,
+                Instant.now()
+        );
+
+        store.registerPolicy(resource, firstPolicy);
+
+        assertEquals(
+                firstPolicy.getPolicyId(),
+                store.findPolicy(resource).orElseThrow().getPolicyId()
+        );
+
+        // Simulate another gateway updating the policy directly in Redis.
+        RedisPolicyStore anotherGatewayStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        anotherGatewayStore.registerPolicy(resource, updatedPolicy);
+
+        listener.onPolicyChange(
+                new PolicyChangeEvent(
+                        PolicyChangeType.UPDATED,
+                        null,
+                        resource,
+                        updatedPolicy.getPolicyId(),
+                        1,
+                        Instant.now()
+                )
+        );
+
+        assertEquals(
+                updatedPolicy.getPolicyId(),
+                store.findPolicy(resource).orElseThrow().getPolicyId()
+        );
+    }
+
     private TrafficPolicy createTestPolicy(String policyId) {
         return new TrafficPolicy(
                 policyId,
