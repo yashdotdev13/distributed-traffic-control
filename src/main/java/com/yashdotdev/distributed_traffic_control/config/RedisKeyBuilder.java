@@ -134,4 +134,8 @@ public class RedisKeyBuilder {
                 .withoutPadding()
                 .encodeToString(value.getBytes(StandardCharsets.UTF_8));
     }
+
+    public String policyChangesChannel() {
+        return namespace + ":policies:changes";
+    }
 }
