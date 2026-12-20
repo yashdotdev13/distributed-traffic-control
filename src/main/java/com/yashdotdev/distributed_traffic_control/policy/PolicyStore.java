@@ -21,4 +21,21 @@ public interface PolicyStore {
     void setDefaultPolicy(TrafficPolicy policy);
 
     Optional<TrafficPolicy> findDefaultPolicy();
+
+    void registerPolicy(PolicyScope scope, TrafficPolicy policy);
+
+    Optional<TrafficPolicy> findPolicy(PolicyScope scope);
+
+    void removePolicy(PolicyScope scope);
+
+    boolean updatePolicyIfVersionMatches(
+            String resource,
+            TrafficPolicy expectedPolicy,
+            TrafficPolicy updatedPolicy);
+
+    boolean updatePolicyIfVersionMatches(
+            PolicyScope scope,
+            TrafficPolicy expectedPolicy,
+            TrafficPolicy updatedPolicy);
+
 }

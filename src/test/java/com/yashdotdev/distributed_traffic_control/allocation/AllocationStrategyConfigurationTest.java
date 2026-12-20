@@ -10,32 +10,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class AllocationStrategyConfigurationTest {
 
-    private final ApplicationContextRunner contextRunner =
-            new ApplicationContextRunner()
-                    .withConfiguration(
-                            org.springframework.boot.autoconfigure.AutoConfigurations.of(
-                                    AllocationStrategyConfiguration.class));
+    private final ApplicationContextRunner contextRunner = new ApplicationContextRunner().
+            withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations
+                    .of(AllocationStrategyConfiguration.class));
 
     @Test
     void shouldRegisterFixedAllocationStrategyByDefault() {
         contextRunner.run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(AllocationStrategy.class);
-            assertThat(context.getBean(AllocationStrategy.class))
-                    .isInstanceOf(FixedAllocationStrategy.class);
+            assertThat(context.getBean(AllocationStrategy.class)).isInstanceOf(FixedAllocationStrategy.class);
         });
     }
 
     @Test
     void shouldUseCustomAllocationStrategyWhenProvided() {
-        contextRunner
-                .withUserConfiguration(CustomStrategyConfiguration.class)
-                .run(context -> {
-                    assertThat(context).hasNotFailed();
-                    assertThat(context).hasSingleBean(AllocationStrategy.class);
-                    assertThat(context.getBean(AllocationStrategy.class))
-                            .isInstanceOf(CustomAllocationStrategy.class);
-                });
+        contextRunner.withUserConfiguration(CustomStrategyConfiguration.class).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(AllocationStrategy.class);
+            assertThat(context.getBean(AllocationStrategy.class)).isInstanceOf(CustomAllocationStrategy.class);
+        });
     }
 
     @Configuration(proxyBeanMethods = false)

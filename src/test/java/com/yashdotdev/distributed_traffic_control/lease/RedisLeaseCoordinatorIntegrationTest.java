@@ -1214,6 +1214,220 @@ class RedisLeaseCoordinatorIntegrationTest {
         );
     }
 
+    @Test
+    void shouldExplicitlyRecoverExpiredLeaseAndAvoidDoubleRecovery() {
+
+        MutableClock clock = new MutableClock(Instant.parse("2026-08-28T10:00:00Z"));
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+        RedisLeaseCoordinator leaseCoordinator = new RedisLeaseCoordinator(redisTemplate, clock);
+
+        QuotaKey quotaKey = createQuotaKey();
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+
+        leaseCoordinator.registerCapacity(capacityKey, 100);
+
+        Optional<QuotaLease> lease =
+                leaseCoordinator.acquireLease(quotaKey, "node-a", 20, Duration.ofSeconds(30));
+
+        assertTrue(lease.isPresent());
+
+        String leaseKey = "traffic-control:lease:" + lease.get().getLeaseId();
+        String registryKey = "traffic-control:quota:"
+                + quotaKey.getPolicyId() + ":" + quotaKey.getResources() + ":leases";
+
+        long expiredAtMillis = Instant.now().minusSeconds(10).toEpochMilli();
+
+        redisTemplate.opsForHash().put(
+                leaseKey,
+                "expiresAt",
+                String.valueOf(expiredAtMillis)
+        );
+
+        redisTemplate.opsForZSet().add(registryKey, leaseKey, expiredAtMillis);
+
+        int recoveredCount = leaseCoordinator.recoverExpiredLeases(capacityKey);
+
+        assertEquals(1, recoveredCount);
+        assertEquals(0, leaseCoordinator.recoverExpiredLeases(capacityKey));
+
+        assertFalse(redisTemplate.hasKey(leaseKey));
+        assertFalse(redisTemplate.opsForZSet().range(registryKey, 0, -1).contains(leaseKey));
+
+        assertEquals(
+                "100",
+                redisTemplate.opsForValue().get(
+                        "traffic-control:quota:"
+                                + quotaKey.getPolicyId() + ":" + quotaKey.getResources()
+                )
+        );
+    }
+
+    @Test
+    void shouldNotRecoverActiveLease() {
+
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+        RedisLeaseCoordinator leaseCoordinator = new RedisLeaseCoordinator(redisTemplate);
+
+        QuotaKey quotaKey = createQuotaKey();
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+
+        leaseCoordinator.registerCapacity(capacityKey, 100);
+
+        Optional<QuotaLease> lease =
+                leaseCoordinator.acquireLease(quotaKey, "node-a", 20, Duration.ofSeconds(60));
+
+        assertTrue(lease.isPresent());
+
+        String leaseKey = "traffic-control:lease:" + lease.get().getLeaseId();
+        String registryKey = "traffic-control:quota:"
+                + quotaKey.getPolicyId() + ":" + quotaKey.getResources() + ":leases";
+
+        int recoveredCount = leaseCoordinator.recoverExpiredLeases(capacityKey);
+
+        assertEquals(0, recoveredCount);
+        assertTrue(redisTemplate.hasKey(leaseKey));
+        assertTrue(redisTemplate.opsForZSet().range(registryKey, 0, -1).contains(leaseKey));
+
+        assertEquals(
+                "80",
+                redisTemplate.opsForValue().get(
+                        "traffic-control:quota:"
+                                + quotaKey.getPolicyId() + ":" + quotaKey.getResources()
+                )
+        );
+    }
+
+
+    @Test
+    void shouldRecoverExpiredLeaseOnlyOnceAcrossMultipleCoordinators() throws Exception {
+
+        int numberOfCoordinators = 4;
+
+        QuotaKey quotaKey = createQuotaKey();
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+
+        List<RedisLeaseCoordinator> coordinators = new ArrayList<>();
+
+        for (int i = 0; i < numberOfCoordinators; i++) {
+            coordinators.add(new RedisLeaseCoordinator(createRedisTemplate()));
+        }
+
+        RedisLeaseCoordinator coordinator = coordinators.get(0);
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+
+        coordinator.registerCapacity(capacityKey, 100);
+
+        Optional<QuotaLease> lease =
+                coordinator.acquireLease(quotaKey, "node-a", 20, Duration.ofSeconds(60));
+
+        assertTrue(lease.isPresent());
+
+        String leaseKey = "traffic-control:lease:" + lease.get().getLeaseId();
+        String registryKey = "traffic-control:quota:"
+                + quotaKey.getPolicyId() + ":" + quotaKey.getResources() + ":leases";
+
+        long expiredAtMillis = Instant.now().minusSeconds(10).toEpochMilli();
+
+        redisTemplate.opsForHash().put(
+                leaseKey, "expiresAt", String.valueOf(expiredAtMillis));
+
+        redisTemplate.opsForZSet().add(registryKey, leaseKey, expiredAtMillis);
+
+        ExecutorService executorService = Executors.newFixedThreadPool(numberOfCoordinators);
+        CountDownLatch startLatch = new CountDownLatch(1);
+
+        List<Future<Integer>> futures = new ArrayList<>();
+
+        try {
+            for (RedisLeaseCoordinator currentCoordinator : coordinators) {
+                futures.add(executorService.submit(() -> {
+                    startLatch.await();
+                    return currentCoordinator.recoverExpiredLeases(capacityKey);
+                }));
+            }
+
+            startLatch.countDown();
+
+            int totalRecovered = 0;
+
+            for (Future<Integer> future : futures) {
+                totalRecovered += future.get();
+            }
+
+            assertEquals(1, totalRecovered);
+
+            assertEquals(
+                    "100",
+                    redisTemplate.opsForValue().get(
+                            "traffic-control:quota:"
+                                    + quotaKey.getPolicyId() + ":" + quotaKey.getResources()));
+
+            assertFalse(redisTemplate.hasKey(leaseKey));
+            assertFalse(redisTemplate.opsForZSet().range(registryKey, 0, -1).contains(leaseKey));
+        }
+        finally {
+            executorService.shutdownNow();
+        }
+    }
+
+
+    @Test
+    void shouldRecoverLeaseAfterApplicationNodeFailure() {
+
+        StringRedisTemplate redisTemplate = createRedisTemplate();
+
+        RedisLeaseCoordinator nodeACoordinator =
+                new RedisLeaseCoordinator(redisTemplate);
+
+        RedisLeaseCoordinator nodeBCoordinator =
+                new RedisLeaseCoordinator(createRedisTemplate());
+
+        QuotaKey quotaKey = createQuotaKey();
+        GlobalCapacityKey capacityKey =
+                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+
+        nodeACoordinator.registerCapacity(capacityKey, 100);
+
+        Optional<QuotaLease> abandonedLease =
+                nodeACoordinator.acquireLease(
+                        quotaKey, "node-a", 20, Duration.ofSeconds(60));
+
+        assertTrue(abandonedLease.isPresent());
+
+        String leaseKey = "traffic-control:lease:"
+                + abandonedLease.get().getLeaseId();
+
+        String registryKey = "traffic-control:quota:"
+                + quotaKey.getPolicyId() + ":" + quotaKey.getResources() + ":leases";
+
+        // Simulate node A becoming unavailable and its lease expiring.
+        long expiredAtMillis = Instant.now().minusSeconds(10).toEpochMilli();
+
+        redisTemplate.opsForHash().put(
+                leaseKey, "expiresAt", String.valueOf(expiredAtMillis));
+
+        redisTemplate.opsForZSet().add(registryKey, leaseKey, expiredAtMillis);
+
+        // Node B recovers the capacity abandoned by node A.
+        int recoveredCount = nodeBCoordinator.recoverExpiredLeases(capacityKey);
+
+        assertEquals(1, recoveredCount);
+        assertFalse(redisTemplate.hasKey(leaseKey));
+
+        Optional<QuotaLease> replacementLease =
+                nodeBCoordinator.acquireLease(
+                        quotaKey, "node-b", 100, Duration.ofSeconds(60));
+
+        assertTrue(replacementLease.isPresent());
+        assertEquals(100, replacementLease.get().getAllocatedCapacity());
+        assertEquals("node-b", replacementLease.get().getNodeId());
+    }
+
+
+
     @BeforeEach
     void cleanRedis() {
         StringRedisTemplate redisTemplate = createRedisTemplate();

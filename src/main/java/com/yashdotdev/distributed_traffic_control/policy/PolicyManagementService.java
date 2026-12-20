@@ -13,4 +13,11 @@ public interface PolicyManagementService {
     TrafficPolicy deactivatePolicy(String resource);
     void removePolicy(String resource);
     void setDefaultPolicy(TrafficPolicy policy);
+
+    TrafficPolicy registerPolicy(PolicyScope scope, TrafficPolicy policy);
+    Optional<TrafficPolicy> findPolicy(PolicyScope scope);
+    TrafficPolicy updatePolicy(PolicyScope scope, TrafficPolicy policy);
+    TrafficPolicy activatePolicy(PolicyScope scope);
+    TrafficPolicy deactivatePolicy(PolicyScope scope);
+    void removePolicy(PolicyScope scope);
 }

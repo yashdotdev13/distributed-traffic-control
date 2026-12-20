@@ -80,6 +80,37 @@ class InMemoryLeaseCoordinatorTest {
         assertEquals(98, secondLease.get().getAllocatedCapacity());
     }
 
+    @Test
+    void shouldExplicitlyRecoverExpiredLeaseAndAvoidDoubleRecovery() {
+
+        MutableClock clock = new MutableClock(Instant.parse("2026-08-28T10:00:00Z"));
+        InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
+        QuotaKey quotaKey = createQuotaKey();
+
+        GlobalCapacityKey capacityKey = new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+
+        leaseCoordinator.registerCapacity(capacityKey, 100);
+
+        Optional<QuotaLease> lease = leaseCoordinator.acquireLease(quotaKey, "node-1", 60, Duration.ofSeconds(30));
+
+        assertTrue(lease.isPresent());
+
+        lease.get().consume();
+        lease.get().consume();
+
+        clock.advanceSeconds(31);
+
+        int recoveredCount = leaseCoordinator.recoverExpiredLeases(capacityKey);
+
+        assertEquals(1, recoveredCount);
+        assertEquals(0, leaseCoordinator.recoverExpiredLeases(capacityKey));
+
+        Optional<QuotaLease> newLease = leaseCoordinator.acquireLease(quotaKey, "node-2", 98, Duration.ofSeconds(30));
+
+        assertTrue(newLease.isPresent());
+        assertEquals(98, newLease.get().getAllocatedCapacity());
+    }
+
     private static class MutableClock extends Clock {
 
         private Instant currentTime;
@@ -520,23 +551,16 @@ class InMemoryLeaseCoordinatorTest {
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
         QuotaKey quotaKey = createQuotaKey();
 
-        leaseCoordinator.registerCapacity(
-                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()),
-                100
-        );
+        leaseCoordinator.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
 
-        QuotaLease lease = leaseCoordinator.acquireLease(
-                quotaKey, "node-1", 60, Duration.ofSeconds(30)
-        ).orElseThrow();
+        QuotaLease lease = leaseCoordinator.acquireLease(quotaKey, "node-1", 60, Duration.ofSeconds(30)).orElseThrow();
 
         clock.advanceSeconds(31);
 
         assertTrue(leaseCoordinator.releaseLease(lease));
         assertFalse(leaseCoordinator.releaseLease(lease));
 
-        QuotaLease replacement = leaseCoordinator.acquireLease(
-                quotaKey, "node-2", 99, Duration.ofSeconds(30)
-        ).orElseThrow();
+        QuotaLease replacement = leaseCoordinator.acquireLease(quotaKey, "node-2", 99, Duration.ofSeconds(30)).orElseThrow();
 
         assertEquals(99, replacement.getAllocatedCapacity());
     }
@@ -547,13 +571,11 @@ class InMemoryLeaseCoordinatorTest {
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
         QuotaKey quotaKey = createQuotaKey();
 
-        GlobalCapacityKey capacityKey =
-                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+        GlobalCapacityKey capacityKey = new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
 
         leaseCoordinator.registerCapacity(capacityKey, 100);
 
-        Optional<QuotaLease> lease =
-                leaseCoordinator.acquireLease(quotaKey, "node-1", 100, Duration.ofSeconds(60));
+        Optional<QuotaLease> lease = leaseCoordinator.acquireLease(quotaKey, "node-1", 100, Duration.ofSeconds(60));
 
         assertTrue(lease.isPresent());
 
@@ -584,19 +606,15 @@ class InMemoryLeaseCoordinatorTest {
 
             assertTrue(released);
 
-            long expectedAvailableCapacity =
-                    consumptionResult.isConsumed() ? 49 : 50;
+            long expectedAvailableCapacity = consumptionResult.isConsumed() ? 49 : 50;
 
-            Optional<QuotaLease> replacementLease =
-                    leaseCoordinator.acquireLease(
-                            quotaKey, "node-2", expectedAvailableCapacity, Duration.ofSeconds(60));
+            Optional<QuotaLease> replacementLease = leaseCoordinator.acquireLease(quotaKey, "node-2", expectedAvailableCapacity, Duration.ofSeconds(60));
 
             assertTrue(replacementLease.isPresent());
             assertEquals(expectedAvailableCapacity, replacementLease.get().getAllocatedCapacity());
 
             assertFalse(leaseCoordinator.releaseLease(quotaLease));
-        }
-        finally {
+        } finally {
             executorService.shutdownNow();
             assertTrue(executorService.awaitTermination(5, TimeUnit.SECONDS));
         }
@@ -608,11 +626,9 @@ class InMemoryLeaseCoordinatorTest {
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
         QuotaKey quotaKey = createQuotaKey();
 
-        leaseCoordinator.registerCapacity(
-                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
+        leaseCoordinator.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
 
-        Optional<QuotaLease> lease =
-                leaseCoordinator.acquireLease(quotaKey, "node-1", 60, Duration.ofSeconds(30));
+        Optional<QuotaLease> lease = leaseCoordinator.acquireLease(quotaKey, "node-1", 60, Duration.ofSeconds(30));
 
         assertTrue(lease.isPresent());
 
@@ -624,8 +640,7 @@ class InMemoryLeaseCoordinatorTest {
         try {
             Future<Boolean> renewalFuture = executorService.submit(() -> {
                 startLatch.await();
-                return leaseCoordinator.renewLease(
-                        quotaLease, "node-1", Duration.ofSeconds(30));
+                return leaseCoordinator.renewLease(quotaLease, "node-1", Duration.ofSeconds(30));
             });
 
             Future<Boolean> releaseFuture = executorService.submit(() -> {
@@ -639,12 +654,10 @@ class InMemoryLeaseCoordinatorTest {
             boolean released = releaseFuture.get();
 
             assertTrue(released);
-            assertFalse(leaseCoordinator.renewLease(
-                    quotaLease, "node-1", Duration.ofSeconds(30)));
+            assertFalse(leaseCoordinator.renewLease(quotaLease, "node-1", Duration.ofSeconds(30)));
 
             assertTrue(renewed || released);
-        }
-        finally {
+        } finally {
             executorService.shutdownNow();
             assertTrue(executorService.awaitTermination(5, TimeUnit.SECONDS));
         }

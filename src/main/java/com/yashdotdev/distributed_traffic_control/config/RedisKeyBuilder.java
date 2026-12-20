@@ -95,9 +95,47 @@ public class RedisKeyBuilder {
                 + capacityKey.resource();
     }
 
+    public String globalPolicyKey() {
+        return namespace + ":policies:global";
+    }
+
+    public String tenantPolicyKey(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "tenantId must not be null or blank"
+            );
+        }
+
+        return namespace + ":policies:tenant:" + encode(tenantId);
+    }
+
+    public String userPolicyKey(String userId) {
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "userId must not be null or blank"
+            );
+        }
+
+        return namespace + ":policies:user:" + encode(userId);
+    }
+
+    public String scopedResourcePolicyKey(String resourceId) {
+        if (resourceId == null || resourceId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "resourceId must not be null or blank"
+            );
+        }
+
+        return namespace + ":policies:scoped-resource:" + encode(resourceId);
+    }
+
     private String encode(String value) {
         return Base64.getUrlEncoder()
                 .withoutPadding()
                 .encodeToString(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public String policyChangesChannel() {
+        return namespace + ":policies:changes";
     }
 }

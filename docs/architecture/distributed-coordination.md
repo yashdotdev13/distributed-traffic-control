@@ -185,6 +185,23 @@ The same key builder also defines keys for policy storage:
 | `{namespace}:policies:subject:{encodedType}:{encodedSubjectId}:{encodedResource}` | Subject-specific policy |
 | `{namespace}:policies:resources` | Resource index |
 
+### Policy cache invalidation
+
+Each gateway maintains a local in-memory cache of policies read from Redis. Cache entries have a 30-second TTL.
+
+When a policy changes, the application publishes a `PolicyChangeEvent` through Redis Pub/Sub using the configured policy changes channel.
+
+Every gateway subscribes to this channel through `RedisPolicyChangeSubscriber`. The production `RedisPolicyCacheInvalidationListener` clears the local policy cache when an event is received.
+
+This keeps policy reads consistent across gateway instances without requiring every request to access Redis.
+
+Important behavior:
+
+- Local policy writes invalidate the local cache immediately.
+- Remote policy changes invalidate caches through Redis Pub/Sub.
+- Cache entries expire after 30 seconds as an additional safeguard.
+- Redis Pub/Sub provides event delivery, not durable event storage. Gateways disconnected during publication may not receive the event and can retain cached values until expiration.
+
 The resource and subject components are Base64 URL encoded without padding before being added to the key.
 
 ## Global capacity registration

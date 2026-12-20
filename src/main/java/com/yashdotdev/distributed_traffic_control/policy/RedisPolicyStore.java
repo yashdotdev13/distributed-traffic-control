@@ -3,7 +3,9 @@ package com.yashdotdev.distributed_traffic_control.policy;
 import com.yashdotdev.distributed_traffic_control.config.RedisKeyBuilder;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficRequest;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubject;
+import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubjectType;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -12,12 +14,16 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class RedisPolicyStore implements PolicyStore, PolicyProvider {
+
+    private static final long CACHE_TTL_NANOS = Duration.ofSeconds(30).toNanos();
+
+    private static final int MAX_CACHE_SIZE = 10_000;
+
+    private final Map<String, CacheEntry> policyCache = new ConcurrentHashMap<>();
 
     private final StringRedisTemplate redisTemplate;
 
@@ -52,6 +58,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 redisKeyBuilder.resourceIndexKey(),
                 resource
         );
+
+        clearCache();
     }
 
     @Override
@@ -86,6 +94,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 redisKeyBuilder.resourceIndexKey(),
                 resource
         );
+
+        clearCache();
     }
 
     @Override
@@ -96,6 +106,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 redisKeyBuilder.defaultPolicyKey(),
                 serialize(policy)
         );
+
+        clearCache();
     }
 
     /**
@@ -109,6 +121,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 redisKeyBuilder.defaultPolicyKey(),
                 serialize(policy)
         );
+
+        clearCache();
     }
 
     @Override
@@ -129,6 +143,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 subjectKey(subject, resource),
                 serialize(policy)
         );
+
+        clearCache();
     }
 
     public Optional<TrafficPolicy> findPolicy(
@@ -146,6 +162,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         validateResource(resource);
 
         redisTemplate.delete(subjectKey(subject, resource));
+
+        clearCache();
     }
 
     @Override
@@ -169,12 +187,179 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         return findDefaultPolicy();
     }
 
+    @Override
+    public void registerPolicy(PolicyScope scope, TrafficPolicy policy) {
+        Objects.requireNonNull(scope, "scope must not be null");
+        Objects.requireNonNull(policy, "policy must not be null");
+
+        String key = hierarchicalPolicyKey(scope);
+
+        redisTemplate.opsForValue().set(key, serialize(policy));
+
+        clearCache();
+    }
+
+    @Override
+    public boolean updatePolicyIfVersionMatches(
+            String resource,
+            TrafficPolicy expectedPolicy,
+            TrafficPolicy updatedPolicy) {
+
+        validateResource(resource);
+        Objects.requireNonNull(expectedPolicy, "expectedPolicy must not be null");
+        Objects.requireNonNull(updatedPolicy, "updatedPolicy must not be null");
+
+        Long result = redisTemplate.execute(
+                UPDATE_POLICY_SCRIPT,
+                List.of(resourceKey(resource)),
+                serialize(expectedPolicy),
+                serialize(updatedPolicy)
+        );
+
+        boolean updated = Long.valueOf(1L).equals(result);
+
+        clearCache();
+
+        return updated;
+    }
+
+    @Override
+    public boolean updatePolicyIfVersionMatches(
+            PolicyScope scope,
+            TrafficPolicy expectedPolicy,
+            TrafficPolicy updatedPolicy) {
+
+        Objects.requireNonNull(scope, "scope must not be null");
+        Objects.requireNonNull(expectedPolicy, "expectedPolicy must not be null");
+        Objects.requireNonNull(updatedPolicy, "updatedPolicy must not be null");
+
+        Long result = redisTemplate.execute(
+                UPDATE_POLICY_SCRIPT,
+                List.of(hierarchicalPolicyKey(scope)),
+                serialize(expectedPolicy),
+                serialize(updatedPolicy)
+        );
+
+        boolean updated = Long.valueOf(1L).equals(result);
+
+        if (updated) {
+            clearCache();
+        }
+
+        return updated;
+    }
+
+    @Override
+    public Optional<TrafficPolicy> findPolicy(PolicyScope scope) {
+        Objects.requireNonNull(scope, "scope must not be null");
+
+        return readPolicy(hierarchicalPolicyKey(scope));
+    }
+
+    @Override
+    public void removePolicy(PolicyScope scope) {
+        Objects.requireNonNull(scope, "scope must not be null");
+
+        redisTemplate.delete(hierarchicalPolicyKey(scope));
+
+        clearCache();
+    }
+
+
+    @Override
+    public List<TrafficPolicy> findPolicies(TrafficRequest request) {
+        Objects.requireNonNull(request, "request must not be null");
+
+        List<TrafficPolicy> matchingPolicies = new ArrayList<>();
+
+        // 1. Legacy subject-resource policy
+        findPolicy(request.getSubject(), request.getResource())
+                .ifPresent(matchingPolicies::add);
+
+        // 2. Hierarchical resource policy
+        findPolicy(PolicyScope.resource(request.getResource()))
+                .ifPresent(matchingPolicies::add);
+
+        // 3. Legacy resource policy
+        findPolicy(request.getResource())
+                .ifPresent(matchingPolicies::add);
+
+        // 4. User policy
+        if (request.getSubject().getType() == TrafficSubjectType.USER) {
+            findPolicy(PolicyScope.user(request.getSubject().getSubjectId()))
+                    .ifPresent(matchingPolicies::add);
+        }
+
+        // 5. Tenant policy
+        if (request.getTenantId() != null) {
+            findPolicy(PolicyScope.tenant(request.getTenantId()))
+                    .ifPresent(matchingPolicies::add);
+        }
+
+        // 6. Global policy
+        findPolicy(PolicyScope.global())
+                .ifPresent(matchingPolicies::add);
+
+        if (matchingPolicies.isEmpty()) {
+            findDefaultPolicy().ifPresent(matchingPolicies::add);
+        }
+
+        return List.copyOf(matchingPolicies);
+    }
+
+
+    private String hierarchicalPolicyKey(PolicyScope scope) {
+        return switch (scope.level()) {
+            case GLOBAL -> redisKeyBuilder.globalPolicyKey();
+            case TENANT -> redisKeyBuilder.tenantPolicyKey(scope.identifier());
+            case USER -> redisKeyBuilder.userPolicyKey(scope.identifier());
+            case RESOURCE ->
+                    redisKeyBuilder.scopedResourcePolicyKey(scope.identifier());
+        };
+    }
+
     private Optional<TrafficPolicy> readPolicy(String key) {
+        long now = System.nanoTime();
+
+        CacheEntry cached = policyCache.get(key);
+
+        if (cached != null) {
+            if (now < cached.expiresAtNanos()) {
+                return cached.policy();
+            }
+
+            policyCache.remove(key, cached);
+        }
+
         String value = redisTemplate.opsForValue().get(key);
 
-        return value == null
+        Optional<TrafficPolicy> policy = value == null
                 ? Optional.empty()
                 : Optional.of(deserialize(value));
+
+        if (policyCache.size() >= MAX_CACHE_SIZE) {
+            policyCache.clear();
+        }
+
+        policyCache.put(
+                key,
+                new CacheEntry(policy, now + CACHE_TTL_NANOS)
+        );
+
+        return policy;
+    }
+
+    /**
+     * Clears cached policies after local or remote policy changes.
+     */
+    public void clearCache() {
+        policyCache.clear();
+    }
+
+    private record CacheEntry(
+            Optional<TrafficPolicy> policy,
+            long expiresAtNanos
+    ) {
     }
 
     private String resourceKey(String resource) {
@@ -208,6 +393,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                 Instant createdAt = policy.getCreatedAt();
                 out.writeLong(createdAt.getEpochSecond());
                 out.writeInt(createdAt.getNano());
+
+                out.writeLong(policy.getVersion());
             }
 
             return java.util.Base64.getEncoder()
@@ -254,6 +441,10 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                         in.readInt()
                 );
 
+                long version = in.available() > 0
+                        ? in.readLong()
+                        : 1L;
+
                 if (in.available() != 0) {
                     throw new IllegalStateException(
                             "Unexpected trailing data in stored traffic policy"
@@ -268,7 +459,8 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
                         capacity,
                         refillRate,
                         window,
-                        createdAt
+                        createdAt,
+                        version
                 );
             }
 
@@ -279,6 +471,19 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
             );
         }
     }
+
+    private static final DefaultRedisScript<Long> UPDATE_POLICY_SCRIPT =
+            new DefaultRedisScript<>(
+                    """
+                    local current = redis.call('GET', KEYS[1])
+                    if current == ARGV[1] then
+                        redis.call('SET', KEYS[1], ARGV[2])
+                        return 1
+                    end
+                    return 0
+                    """,
+                    Long.class
+            );
 
     private void validateResource(String resource) {
         if (resource == null || resource.isBlank()) {

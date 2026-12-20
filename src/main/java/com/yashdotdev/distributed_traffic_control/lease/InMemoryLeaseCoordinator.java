@@ -132,25 +132,44 @@ public class InMemoryLeaseCoordinator implements LeaseCoordinator {
         }
     }
 
-
     private void reclaimExpiredLeases() {
+        reclaimExpiredLeases(null);
+    }
 
+    private int reclaimExpiredLeases(GlobalCapacityKey capacityKey) {
         Instant currentTime = clock.instant();
-        activeLeases.values().removeIf(lease -> {
+        int recoveredCount = 0;
+
+        var iterator = activeLeases.values().iterator();
+
+        while (iterator.hasNext()) {
+            QuotaLease lease = iterator.next();
 
             if (!lease.isExpired(currentTime)) {
-                return false;
+                continue;
+            }
+
+            QuotaKey quotaKey = lease.getQuotaKey();
+
+            GlobalCapacityKey leaseCapacityKey =
+                    new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
+
+            if (capacityKey != null && !capacityKey.equals(leaseCapacityKey)) {
+                continue;
             }
 
             long unusedCapacity = lease.getRemainingCapacity();
-            if (unusedCapacity > 0) {
 
-                QuotaKey quotaKey = lease.getQuotaKey();
-                String key = buildGlobalKey(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()));
+            if (unusedCapacity > 0) {
+                String key = buildGlobalKey(leaseCapacityKey);
                 availableCapacityByQuota.merge(key, unusedCapacity, Long::sum);
             }
-            return true;
-        });
+
+            iterator.remove();
+            recoveredCount++;
+        }
+
+        return recoveredCount;
     }
 
     @Override
@@ -180,6 +199,16 @@ public class InMemoryLeaseCoordinator implements LeaseCoordinator {
             }
             activeLease.renew(extension);
             return true;
+        }
+    }
+    @Override
+    public int recoverExpiredLeases(GlobalCapacityKey capacityKey) {
+        if (capacityKey == null) {
+            throw new IllegalArgumentException("capacityKey must not be null");
+        }
+
+        synchronized (lifecycleLock) {
+            return reclaimExpiredLeases(capacityKey);
         }
     }
 

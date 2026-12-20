@@ -13,14 +13,7 @@ import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseStore;
 import com.yashdotdev.distributed_traffic_control.lease.RedisLeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.monitoring.TrafficControlMetrics;
-import com.yashdotdev.distributed_traffic_control.policy.PolicyProvider;
-import com.yashdotdev.distributed_traffic_control.policy.PolicyManagementService;
-import com.yashdotdev.distributed_traffic_control.policy.PolicyStatus;
-import com.yashdotdev.distributed_traffic_control.policy.PolicyStore;
-import com.yashdotdev.distributed_traffic_control.policy.DefaultPolicyManagementService;
-import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyStore;
-import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
-import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicyType;
+import com.yashdotdev.distributed_traffic_control.policy.*;
 import com.yashdotdev.distributed_traffic_control.quota.InMemoryQuotaCoordinator;
 import com.yashdotdev.distributed_traffic_control.quota.QuotaCoordinator;
 import com.yashdotdev.distributed_traffic_control.traffic.DefaultTrafficControlService;
@@ -36,14 +29,21 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.listener.ChannelTopic;
+import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
 import java.util.Map;
 
 @Configuration
 @Import(AllocationStrategyConfiguration.class)
-@EnableConfigurationProperties(RedisKeyProperties.class)
+@EnableConfigurationProperties({
+        RedisKeyProperties.class,
+        FailureHandlingProperties.class
+})
 public class TrafficControlConfiguration {
 
     @Bean
@@ -79,8 +79,14 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
-    public PolicyManagementService policyManagementService(PolicyStore policyStore) {
-        return new DefaultPolicyManagementService(policyStore);
+    public PolicyManagementService policyManagementService(
+            PolicyStore policyStore,
+            PolicyChangePublisher policyChangePublisher
+    ) {
+        return new DefaultPolicyManagementService(
+                policyStore,
+                policyChangePublisher
+        );
     }
 
     @Bean
@@ -130,14 +136,17 @@ public class TrafficControlConfiguration {
             CapacityAllocator capacityAllocator,
             TrafficControlMetrics trafficControlMetrics,
             ObservationRegistry observationRegistry,
-            DistributedTokenBucket distributedTokenBucket) {
+            DistributedTokenBucket distributedTokenBucket,
+            FailureHandlingProperties failureHandlingProperties) {
+
         return new TrafficDecisionEngine(
                 policyProvider,
                 quotaCoordinator,
                 capacityAllocator,
                 trafficControlMetrics,
                 observationRegistry,
-                distributedTokenBucket);
+                distributedTokenBucket,
+                failureHandlingProperties.getRedisStrategy());
     }
 
     @Bean
@@ -181,5 +190,53 @@ public class TrafficControlConfiguration {
                 TrafficPolicyType.TOKEN_BUCKET, tokenBucketTrafficControlAlgorithm,
                 TrafficPolicyType.FIXED_WINDOW, fixedWindowTrafficControlAlgorithm,
                 TrafficPolicyType.SLIDING_WINDOW, slidingWindowTrafficControlAlgorithm));
+    }
+
+    @Bean
+    public PolicyChangePublisher policyChangePublisher(
+            StringRedisTemplate redisTemplate,
+            JsonMapper jsonMapper,
+            RedisKeyBuilder redisKeyBuilder
+    ) {
+        return new RedisPolicyChangePublisher(
+                redisTemplate,
+                jsonMapper,
+                redisKeyBuilder
+        );
+    }
+
+    @Bean
+    public RedisMessageListenerContainer redisMessageListenerContainer(
+            RedisConnectionFactory connectionFactory,
+            RedisKeyBuilder redisKeyBuilder,
+            RedisPolicyChangeSubscriber subscriber
+    ) {
+        RedisMessageListenerContainer container =
+                new RedisMessageListenerContainer();
+
+        container.setConnectionFactory(connectionFactory);
+
+        container.addMessageListener(
+                subscriber,
+                new ChannelTopic(redisKeyBuilder.policyChangesChannel())
+        );
+
+        return container;
+    }
+
+    @Bean
+    public PolicyChangeListener policyChangeListener(RedisPolicyStore policyStore) {
+        return new RedisPolicyCacheInvalidationListener(policyStore);
+    }
+
+    @Bean
+    public RedisPolicyChangeSubscriber redisPolicyChangeSubscriber(
+            JsonMapper jsonMapper,
+            PolicyChangeListener policyChangeListener
+    ) {
+        return new RedisPolicyChangeSubscriber(
+                jsonMapper,
+                policyChangeListener
+        );
     }
 }
