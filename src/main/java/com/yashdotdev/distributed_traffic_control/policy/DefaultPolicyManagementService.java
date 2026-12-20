@@ -55,13 +55,21 @@ public class DefaultPolicyManagementService implements PolicyManagementService {
     @Override
     public TrafficPolicy updatePolicy(String resource, TrafficPolicy policy) {
         TrafficPolicy existingPolicy = policyStore.findPolicy(resource)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Policy not found for resource: " + resource
-                ));
+                .orElseThrow(() -> new PolicyNotFoundException(resource));
 
         TrafficPolicy updatedPolicy = policy.withVersion(existingPolicy.getVersion() + 1);
 
-        policyStore.registerPolicy(resource, updatedPolicy);
+        boolean updated = policyStore.updatePolicyIfVersionMatches(
+                resource,
+                existingPolicy,
+                updatedPolicy
+        );
+
+        if (!updated) {
+            throw new PolicyVersionConflictException(
+                    "Policy was modified concurrently for resource: " + resource
+            );
+        }
 
         policyChangePublisher.publish(
                 new PolicyChangeEvent(
@@ -92,25 +100,37 @@ public class DefaultPolicyManagementService implements PolicyManagementService {
                 .orElseThrow(() -> new PolicyNotFoundException(resource));
 
         TrafficPolicy updatedPolicy = policy.withStatus(status);
-        policyStore.registerPolicy(resource, updatedPolicy);
 
-        // Publish only when the status actually changes.
-        if (policy.getStatus() != status) {
-            PolicyChangeType changeType = status == PolicyStatus.ACTIVE
-                    ? PolicyChangeType.ACTIVATED
-                    : PolicyChangeType.DEACTIVATED;
+        if (policy.getStatus() == status) {
+            return policy;
+        }
 
-            policyChangePublisher.publish(
-                    new PolicyChangeEvent(
-                            changeType,
-                            null,
-                            resource,
-                            updatedPolicy.getPolicyId(),
-                            updatedPolicy.getVersion(),
-                            Instant.now()
-                    )
+        boolean updated = policyStore.updatePolicyIfVersionMatches(
+                resource,
+                policy,
+                updatedPolicy
+        );
+
+        if (!updated) {
+            throw new PolicyVersionConflictException(
+                    "Policy was modified concurrently for resource: " + resource
             );
         }
+
+        PolicyChangeType changeType = status == PolicyStatus.ACTIVE
+                ? PolicyChangeType.ACTIVATED
+                : PolicyChangeType.DEACTIVATED;
+
+        policyChangePublisher.publish(
+                new PolicyChangeEvent(
+                        changeType,
+                        null,
+                        resource,
+                        updatedPolicy.getPolicyId(),
+                        updatedPolicy.getVersion(),
+                        Instant.now()
+                )
+        );
 
         return updatedPolicy;
     }
@@ -180,7 +200,17 @@ public class DefaultPolicyManagementService implements PolicyManagementService {
 
         TrafficPolicy updatedPolicy = policy.withVersion(existingPolicy.getVersion() + 1);
 
-        policyStore.registerPolicy(scope, updatedPolicy);
+        boolean updated = policyStore.updatePolicyIfVersionMatches(
+                scope,
+                existingPolicy,
+                updatedPolicy
+        );
+
+        if (!updated) {
+            throw new PolicyVersionConflictException(
+                    "Policy was modified concurrently for scope: " + scope
+            );
+        }
 
         policyChangePublisher.publish(
                 new PolicyChangeEvent(
@@ -211,24 +241,37 @@ public class DefaultPolicyManagementService implements PolicyManagementService {
                 .orElseThrow(() -> new PolicyNotFoundException(scope.toString()));
 
         TrafficPolicy updatedPolicy = policy.withStatus(status);
-        policyStore.registerPolicy(scope, updatedPolicy);
 
-        if (policy.getStatus() != status) {
-            PolicyChangeType changeType = status == PolicyStatus.ACTIVE
-                    ? PolicyChangeType.ACTIVATED
-                    : PolicyChangeType.DEACTIVATED;
+        if (policy.getStatus() == status) {
+            return policy;
+        }
 
-            policyChangePublisher.publish(
-                    new PolicyChangeEvent(
-                            changeType,
-                            scope,
-                            null,
-                            updatedPolicy.getPolicyId(),
-                            updatedPolicy.getVersion(),
-                            Instant.now()
-                    )
+        boolean updated = policyStore.updatePolicyIfVersionMatches(
+                scope,
+                policy,
+                updatedPolicy
+        );
+
+        if (!updated) {
+            throw new PolicyVersionConflictException(
+                    "Policy was modified concurrently for scope: " + scope
             );
         }
+
+        PolicyChangeType changeType = status == PolicyStatus.ACTIVE
+                ? PolicyChangeType.ACTIVATED
+                : PolicyChangeType.DEACTIVATED;
+
+        policyChangePublisher.publish(
+                new PolicyChangeEvent(
+                        changeType,
+                        scope,
+                        null,
+                        updatedPolicy.getPolicyId(),
+                        updatedPolicy.getVersion(),
+                        Instant.now()
+                )
+        );
 
         return updatedPolicy;
     }

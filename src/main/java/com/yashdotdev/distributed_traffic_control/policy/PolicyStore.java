@@ -28,4 +28,14 @@ public interface PolicyStore {
 
     void removePolicy(PolicyScope scope);
 
+    boolean updatePolicyIfVersionMatches(
+            String resource,
+            TrafficPolicy expectedPolicy,
+            TrafficPolicy updatedPolicy);
+
+    boolean updatePolicyIfVersionMatches(
+            PolicyScope scope,
+            TrafficPolicy expectedPolicy,
+            TrafficPolicy updatedPolicy);
+
 }

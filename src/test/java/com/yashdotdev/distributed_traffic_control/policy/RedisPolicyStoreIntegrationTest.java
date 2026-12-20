@@ -868,6 +868,164 @@ class RedisPolicyStoreIntegrationTest {
         );
     }
 
+    @Test
+    void shouldUpdateResourcePolicyWhenExpectedVersionMatches() {
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        String resource = "/api/cas/" + UUID.randomUUID();
+
+        TrafficPolicy originalPolicy = new TrafficPolicy(
+                "cas-policy",
+                "CAS Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                null,
+                Instant.now(),
+                1
+        );
+
+        TrafficPolicy updatedPolicy = originalPolicy.withVersion(2);
+
+        store.registerPolicy(resource, originalPolicy);
+
+        boolean updated = store.updatePolicyIfVersionMatches(
+                resource,
+                originalPolicy,
+                updatedPolicy
+        );
+
+        assertTrue(updated);
+
+        TrafficPolicy storedPolicy = store.findPolicy(resource).orElseThrow();
+
+        assertEquals(2L, storedPolicy.getVersion());
+        assertEquals(originalPolicy.getPolicyId(), storedPolicy.getPolicyId());
+    }
+    @Test
+    void shouldRejectResourcePolicyUpdateWhenExpectedPolicyIsStale() {
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        String resource = "/api/cas/" + UUID.randomUUID();
+
+        TrafficPolicy originalPolicy = new TrafficPolicy(
+                "cas-policy",
+                "CAS Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                null,
+                Instant.now(),
+                1
+        );
+
+        TrafficPolicy latestPolicy = originalPolicy.withVersion(2);
+        TrafficPolicy staleUpdate = originalPolicy.withVersion(2);
+
+        store.registerPolicy(resource, originalPolicy);
+
+        assertTrue(store.updatePolicyIfVersionMatches(
+                resource,
+                originalPolicy,
+                latestPolicy
+        ));
+
+        boolean updated = store.updatePolicyIfVersionMatches(
+                resource,
+                originalPolicy,
+                staleUpdate
+        );
+
+        assertFalse(updated);
+
+        TrafficPolicy storedPolicy = store.findPolicy(resource).orElseThrow();
+
+        assertEquals(2L, storedPolicy.getVersion());
+    }
+
+    @Test
+    void shouldUpdateScopedPolicyWhenExpectedVersionMatches() {
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        PolicyScope scope = PolicyScope.tenant(UUID.randomUUID().toString());
+
+        TrafficPolicy originalPolicy = new TrafficPolicy(
+                "scoped-cas-policy",
+                "Scoped CAS Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                null,
+                Instant.now(),
+                1
+        );
+
+        TrafficPolicy updatedPolicy = originalPolicy.withVersion(2);
+
+        store.registerPolicy(scope, originalPolicy);
+
+        boolean updated = store.updatePolicyIfVersionMatches(
+                scope,
+                originalPolicy,
+                updatedPolicy
+        );
+
+        assertTrue(updated);
+
+        TrafficPolicy storedPolicy = store.findPolicy(scope).orElseThrow();
+
+        assertEquals(2L, storedPolicy.getVersion());
+        assertEquals(originalPolicy.getPolicyId(), storedPolicy.getPolicyId());
+    }
+
+    @Test
+    void shouldRejectScopedPolicyUpdateWhenExpectedPolicyIsStale() {
+        RedisPolicyStore store =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        PolicyScope scope = PolicyScope.tenant(UUID.randomUUID().toString());
+
+        TrafficPolicy originalPolicy = new TrafficPolicy(
+                "scoped-cas-policy",
+                "Scoped CAS Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                null,
+                Instant.now(),
+                1
+        );
+
+        TrafficPolicy latestPolicy = originalPolicy.withVersion(2);
+
+        store.registerPolicy(scope, originalPolicy);
+
+        assertTrue(store.updatePolicyIfVersionMatches(
+                scope,
+                originalPolicy,
+                latestPolicy
+        ));
+
+        boolean updated = store.updatePolicyIfVersionMatches(
+                scope,
+                originalPolicy,
+                originalPolicy.withVersion(3)
+        );
+
+        assertFalse(updated);
+
+        TrafficPolicy storedPolicy = store.findPolicy(scope).orElseThrow();
+
+        assertEquals(2L, storedPolicy.getVersion());
+    }
+
     private TrafficPolicy createTestPolicy(String policyId) {
         return new TrafficPolicy(
                 policyId,

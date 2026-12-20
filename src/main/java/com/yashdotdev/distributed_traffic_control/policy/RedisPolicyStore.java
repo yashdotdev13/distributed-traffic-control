@@ -5,6 +5,7 @@ import com.yashdotdev.distributed_traffic_control.traffic.TrafficRequest;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubject;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubjectType;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -196,6 +197,56 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
         redisTemplate.opsForValue().set(key, serialize(policy));
 
         clearCache();
+    }
+
+    @Override
+    public boolean updatePolicyIfVersionMatches(
+            String resource,
+            TrafficPolicy expectedPolicy,
+            TrafficPolicy updatedPolicy) {
+
+        validateResource(resource);
+        Objects.requireNonNull(expectedPolicy, "expectedPolicy must not be null");
+        Objects.requireNonNull(updatedPolicy, "updatedPolicy must not be null");
+
+        Long result = redisTemplate.execute(
+                UPDATE_POLICY_SCRIPT,
+                List.of(resourceKey(resource)),
+                serialize(expectedPolicy),
+                serialize(updatedPolicy)
+        );
+
+        boolean updated = Long.valueOf(1L).equals(result);
+
+        clearCache();
+
+        return updated;
+    }
+
+    @Override
+    public boolean updatePolicyIfVersionMatches(
+            PolicyScope scope,
+            TrafficPolicy expectedPolicy,
+            TrafficPolicy updatedPolicy) {
+
+        Objects.requireNonNull(scope, "scope must not be null");
+        Objects.requireNonNull(expectedPolicy, "expectedPolicy must not be null");
+        Objects.requireNonNull(updatedPolicy, "updatedPolicy must not be null");
+
+        Long result = redisTemplate.execute(
+                UPDATE_POLICY_SCRIPT,
+                List.of(hierarchicalPolicyKey(scope)),
+                serialize(expectedPolicy),
+                serialize(updatedPolicy)
+        );
+
+        boolean updated = Long.valueOf(1L).equals(result);
+
+        if (updated) {
+            clearCache();
+        }
+
+        return updated;
     }
 
     @Override
@@ -420,6 +471,19 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
             );
         }
     }
+
+    private static final DefaultRedisScript<Long> UPDATE_POLICY_SCRIPT =
+            new DefaultRedisScript<>(
+                    """
+                    local current = redis.call('GET', KEYS[1])
+                    if current == ARGV[1] then
+                        redis.call('SET', KEYS[1], ARGV[2])
+                        return 1
+                    end
+                    return 0
+                    """,
+                    Long.class
+            );
 
     private void validateResource(String resource) {
         if (resource == null || resource.isBlank()) {

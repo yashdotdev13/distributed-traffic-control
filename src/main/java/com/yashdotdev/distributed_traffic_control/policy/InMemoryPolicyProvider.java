@@ -6,6 +6,7 @@ import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubjectType;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class InMemoryPolicyProvider implements PolicyProvider, PolicyStore {
 
@@ -115,6 +116,56 @@ public class InMemoryPolicyProvider implements PolicyProvider, PolicyStore {
         validateSupportedScope(scope);
 
         hierarchicalPolicies.put(scope, policy);
+    }
+
+    @Override
+    public boolean updatePolicyIfVersionMatches(
+            String resource,
+            TrafficPolicy expectedPolicy,
+            TrafficPolicy updatedPolicy) {
+
+        validateResource(resource);
+        Objects.requireNonNull(expectedPolicy, "expectedPolicy must not be null");
+        Objects.requireNonNull(updatedPolicy, "updatedPolicy must not be null");
+
+        AtomicBoolean updated = new AtomicBoolean(false);
+
+        policiesByResource.compute(resource, (key, currentPolicy) -> {
+            if (currentPolicy == expectedPolicy) {
+                updated.set(true);
+                return updatedPolicy;
+            }
+
+            return currentPolicy;
+        });
+
+        return updated.get();
+    }
+
+    @Override
+    public boolean updatePolicyIfVersionMatches(
+            PolicyScope scope,
+            TrafficPolicy expectedPolicy,
+            TrafficPolicy updatedPolicy) {
+
+        Objects.requireNonNull(scope, "scope must not be null");
+        Objects.requireNonNull(expectedPolicy, "expectedPolicy must not be null");
+        Objects.requireNonNull(updatedPolicy, "updatedPolicy must not be null");
+
+        validateSupportedScope(scope);
+
+        AtomicBoolean updated = new AtomicBoolean(false);
+
+        hierarchicalPolicies.compute(scope, (key, currentPolicy) -> {
+            if (currentPolicy == expectedPolicy) {
+                updated.set(true);
+                return updatedPolicy;
+            }
+
+            return currentPolicy;
+        });
+
+        return updated.get();
     }
 
     @Override
