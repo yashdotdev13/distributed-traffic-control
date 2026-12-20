@@ -2,10 +2,8 @@ package com.yashdotdev.distributed_traffic_control.config;
 
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisProperties;
-import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-@Component
 public class RedisConnectionConfigurationValidator implements InitializingBean {
 
     private final DataRedisProperties redisProperties;

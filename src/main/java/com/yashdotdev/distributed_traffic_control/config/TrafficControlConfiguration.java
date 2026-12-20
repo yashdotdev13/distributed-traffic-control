@@ -35,7 +35,8 @@ import java.util.Map;
 @Configuration
 @Import({
         AllocationStrategyConfiguration.class,
-        RedisInfrastructureConfiguration.class
+        RedisInfrastructureConfiguration.class,
+        BootstrapConfiguration.class
 })
 @EnableConfigurationProperties({
         RedisKeyProperties.class,

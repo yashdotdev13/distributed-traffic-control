@@ -1,11 +1,16 @@
 package com.example.consumer;
 
+import com.yashdotdev.distributed_traffic_control.config.GlobalCapacityBootstrap;
+import com.yashdotdev.distributed_traffic_control.config.RedisConnectionConfigurationValidator;
 import com.yashdotdev.distributed_traffic_control.config.TrafficControlAutoConfiguration;
+import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
+import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
 import com.yashdotdev.distributed_traffic_control.quota.QuotaCoordinator;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficControlService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.context.annotation.ImportCandidates;
+import org.springframework.boot.data.redis.autoconfigure.DataRedisProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -54,6 +59,32 @@ class ConsumerIntegrationTest {
                 });
     }
 
+    @Test
+    void shouldRegisterDefaultBootstrapComponents() {
+        contextRunner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(GlobalCapacityBootstrap.class);
+            assertThat(context).hasSingleBean(RedisConnectionConfigurationValidator.class);
+        });
+    }
+
+    @Test
+    void shouldUseConsumerProvidedBootstrapComponents() {
+        contextRunner
+                .withUserConfiguration(CustomBootstrapBeans.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+
+                    assertThat(context).hasSingleBean(GlobalCapacityBootstrap.class);
+                    assertThat(context).hasBean("customGlobalCapacityBootstrap");
+                    assertThat(context).doesNotHaveBean("globalCapacityBootstrap");
+
+                    assertThat(context).hasSingleBean(RedisConnectionConfigurationValidator.class);
+                    assertThat(context).hasBean("customRedisConnectionConfigurationValidator");
+                    assertThat(context).doesNotHaveBean("redisConnectionConfigurationValidator");
+                });
+    }
+
     @Configuration(proxyBeanMethods = false)
     static class CustomExtensionBeans {
 
@@ -65,6 +96,27 @@ class ConsumerIntegrationTest {
         @Bean
         QuotaCoordinator customQuotaCoordinator() {
             return (quotaKey, policy) -> null;
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class CustomBootstrapBeans {
+
+        @Bean
+        GlobalCapacityBootstrap customGlobalCapacityBootstrap(
+                LeaseCoordinator leaseCoordinator,
+                TrafficPolicy defaultTrafficPolicy) {
+            return new GlobalCapacityBootstrap(
+                    leaseCoordinator,
+                    defaultTrafficPolicy,
+                    3,
+                    500);
+        }
+
+        @Bean
+        RedisConnectionConfigurationValidator customRedisConnectionConfigurationValidator(
+                DataRedisProperties redisProperties) {
+            return new RedisConnectionConfigurationValidator(redisProperties);
         }
     }
 }
