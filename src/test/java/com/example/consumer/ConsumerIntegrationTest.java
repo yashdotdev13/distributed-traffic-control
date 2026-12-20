@@ -1,11 +1,14 @@
 package com.example.consumer;
 
 import com.yashdotdev.distributed_traffic_control.config.TrafficControlAutoConfiguration;
+import com.yashdotdev.distributed_traffic_control.quota.QuotaCoordinator;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficControlService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.context.annotation.ImportCandidates;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -32,5 +35,36 @@ class ConsumerIntegrationTest {
 
         assertThat(candidates.getCandidates())
                 .contains(TrafficControlAutoConfiguration.class.getName());
+    }
+
+    @Test
+    void shouldUseConsumerProvidedBeansInsteadOfDefaultImplementations() {
+        contextRunner
+                .withUserConfiguration(CustomExtensionBeans.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+
+                    assertThat(context).hasSingleBean(TrafficControlService.class);
+                    assertThat(context).hasBean("customTrafficControlService");
+                    assertThat(context).doesNotHaveBean("trafficControlService");
+
+                    assertThat(context).hasSingleBean(QuotaCoordinator.class);
+                    assertThat(context).hasBean("customQuotaCoordinator");
+                    assertThat(context).doesNotHaveBean("quotaCoordinator");
+                });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class CustomExtensionBeans {
+
+        @Bean
+        TrafficControlService customTrafficControlService() {
+            return request -> null;
+        }
+
+        @Bean
+        QuotaCoordinator customQuotaCoordinator() {
+            return (quotaKey, policy) -> null;
+        }
     }
 }
