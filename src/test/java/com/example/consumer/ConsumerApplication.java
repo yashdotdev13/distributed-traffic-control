@@ -1,4 +1,4 @@
-package com.yashdotdev.consumer;
+package com.example.consumer;
 
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
