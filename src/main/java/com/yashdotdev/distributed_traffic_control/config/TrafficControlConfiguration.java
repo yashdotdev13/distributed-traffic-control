@@ -225,8 +225,8 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
-    public PolicyChangeListener policyChangeListener() {
-        return new NoOpPolicyChangeListener();
+    public PolicyChangeListener policyChangeListener(RedisPolicyStore policyStore) {
+        return new RedisPolicyCacheInvalidationListener(policyStore);
     }
 
     @Bean

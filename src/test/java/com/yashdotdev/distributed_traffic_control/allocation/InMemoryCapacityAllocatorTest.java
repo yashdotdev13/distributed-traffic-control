@@ -232,49 +232,20 @@ class InMemoryCapacityAllocatorTest {
         AllocationProperties allocationProperties = new AllocationProperties();
         allocationProperties.setNodeId("node-1");
         allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
-
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
-                leaseCoordinator,
-                new FixedAllocationStrategy(),
-                allocationProperties,
-                leaseStore,
-                clock
-        );
-
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
         QuotaKey quotaKey = createQuotaKey();
-        GlobalCapacityKey capacityKey = new GlobalCapacityKey(
-                quotaKey.getPolicyId(),
-                quotaKey.getResources()
-        );
-
+        GlobalCapacityKey capacityKey = new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
         leaseCoordinator.registerCapacity(capacityKey, 100);
-
-        TrafficPolicy policy = new TrafficPolicy(
-                "test-policy",
-                "Test Policy",
-                TrafficPolicyType.TOKEN_BUCKET,
-                PolicyStatus.ACTIVE,
-                40,
-                10,
-                Instant.parse("2026-08-28T09:00:00Z")
-        );
-
+        TrafficPolicy policy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 40, 10,
+                Instant.parse("2026-08-28T09:00:00Z"));
         Optional<QuotaLease> lease = allocator.allocate(policy, quotaKey);
         assertTrue(lease.isPresent());
-
         allocator.releaseAll();
-
         assertTrue(leaseStore.findAll().isEmpty());
-
         // Released unused capacity should be available again.
-        Optional<QuotaLease> reacquiredLease = leaseCoordinator.acquireLease(
-                quotaKey,
-                "node-2",
-                100,
-                Duration.ofSeconds(60)
-        );
-
+        Optional<QuotaLease> reacquiredLease = leaseCoordinator.acquireLease(quotaKey, "node-2", 100,
+                Duration.ofSeconds(60));
         assertTrue(reacquiredLease.isPresent());
         assertEquals(100, reacquiredLease.get().getAllocatedCapacity());
     }
@@ -289,43 +260,20 @@ class InMemoryCapacityAllocatorTest {
         allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
 
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
-                leaseCoordinator,
-                new FixedAllocationStrategy(),
-                allocationProperties,
-                leaseStore,
-                clock
-        );
-
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(leaseCoordinator,
+                new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
         QuotaKey quotaKey = createQuotaKey();
-        GlobalCapacityKey capacityKey = new GlobalCapacityKey(
-                quotaKey.getPolicyId(),
-                quotaKey.getResources()
-        );
-
+        GlobalCapacityKey capacityKey = new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
         leaseCoordinator.registerCapacity(capacityKey, 100);
-
-        QuotaLease foreignLease = leaseCoordinator.acquireLease(
-                quotaKey,
-                "node-2",
-                20,
-                Duration.ofSeconds(60)
-        ).orElseThrow();
-
+        QuotaLease foreignLease = leaseCoordinator.acquireLease(quotaKey, "node-2", 20, Duration.ofSeconds(60))
+                .orElseThrow();
         leaseStore.save(foreignLease);
-
         allocator.releaseAll();
 
         // The foreign lease must remain active.
-        LeaseConsumptionResult result = leaseCoordinator.tryConsume(
-                foreignLease,
-                "node-2",
-                clock.instant()
-        );
-
+        LeaseConsumptionResult result = leaseCoordinator.tryConsume(foreignLease, "node-2", clock.instant());
         assertTrue(result.isConsumed());
         assertEquals(19, result.getRemainingCapacity());
-
         // The foreign lease must remain in local storage too.
         assertTrue(leaseStore.find(quotaKey).isPresent());
     }
@@ -340,29 +288,12 @@ class InMemoryCapacityAllocatorTest {
         allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
 
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
-                leaseCoordinator,
-                new FixedAllocationStrategy(),
-                allocationProperties,
-                leaseStore,
-                clock
-        );
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
 
         QuotaKey quotaKey = createQuotaKey();
-        leaseCoordinator.registerCapacity(
-                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()),
-                100
-        );
+        leaseCoordinator.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
 
-        TrafficPolicy policy = new TrafficPolicy(
-                "test-policy",
-                "Test Policy",
-                TrafficPolicyType.TOKEN_BUCKET,
-                PolicyStatus.ACTIVE,
-                40,
-                10,
-                Instant.parse("2026-08-28T09:00:00Z")
-        );
+        TrafficPolicy policy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 40, 10, Instant.parse("2026-08-28T09:00:00Z"));
 
         assertTrue(allocator.allocate(policy, quotaKey).isPresent());
 
@@ -382,30 +313,13 @@ class InMemoryCapacityAllocatorTest {
         allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
 
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
-                leaseCoordinator,
-                new FixedAllocationStrategy(),
-                allocationProperties,
-                leaseStore,
-                clock
-        );
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
 
         QuotaKey quotaKey = createQuotaKey();
 
-        leaseCoordinator.registerCapacity(
-                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()),
-                100
-        );
+        leaseCoordinator.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
 
-        TrafficPolicy policy = new TrafficPolicy(
-                "test-policy",
-                "Test Policy",
-                TrafficPolicyType.TOKEN_BUCKET,
-                PolicyStatus.ACTIVE,
-                40,
-                10,
-                Instant.parse("2026-08-28T09:00:00Z")
-        );
+        TrafficPolicy policy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 40, 10, Instant.parse("2026-08-28T09:00:00Z"));
 
         allocator.releaseAll();
 
@@ -429,28 +343,14 @@ class InMemoryCapacityAllocatorTest {
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
 
         QuotaKey firstKey = createQuotaKey();
-        QuotaKey secondKey = new QuotaKey(
-                "test-policy",
-                new TrafficSubject("user-456", TrafficSubjectType.USER),
-                "/api/payments"
-        );
+        QuotaKey secondKey = new QuotaKey("test-policy", new TrafficSubject("user-456", TrafficSubjectType.USER), "/api/payments");
 
-        delegate.registerCapacity(
-                new GlobalCapacityKey(firstKey.getPolicyId(), firstKey.getResources()),
-                100
-        );
-        delegate.registerCapacity(
-                new GlobalCapacityKey(secondKey.getPolicyId(), secondKey.getResources()),
-                100
-        );
+        delegate.registerCapacity(new GlobalCapacityKey(firstKey.getPolicyId(), firstKey.getResources()), 100);
+        delegate.registerCapacity(new GlobalCapacityKey(secondKey.getPolicyId(), secondKey.getResources()), 100);
 
-        QuotaLease firstLease = delegate.acquireLease(
-                firstKey, "node-1", 20, Duration.ofSeconds(60)
-        ).orElseThrow();
+        QuotaLease firstLease = delegate.acquireLease(firstKey, "node-1", 20, Duration.ofSeconds(60)).orElseThrow();
 
-        QuotaLease secondLease = delegate.acquireLease(
-                secondKey, "node-1", 20, Duration.ofSeconds(60)
-        ).orElseThrow();
+        QuotaLease secondLease = delegate.acquireLease(secondKey, "node-1", 20, Duration.ofSeconds(60)).orElseThrow();
 
         leaseStore.save(firstLease);
         leaseStore.save(secondLease);
@@ -469,8 +369,7 @@ class InMemoryCapacityAllocatorTest {
             }
 
             @Override
-            public Optional<QuotaLease> acquireLease(
-                    QuotaKey key, String nodeId, long capacity, Duration duration) {
+            public Optional<QuotaLease> acquireLease(QuotaKey key, String nodeId, long capacity, Duration duration) {
                 return delegate.acquireLease(key, nodeId, capacity, duration);
             }
 
@@ -480,14 +379,12 @@ class InMemoryCapacityAllocatorTest {
             }
 
             @Override
-            public LeaseConsumptionResult tryConsume(
-                    QuotaLease lease, String nodeId, Instant time) {
+            public LeaseConsumptionResult tryConsume(QuotaLease lease, String nodeId, Instant time) {
                 return delegate.tryConsume(lease, nodeId, time);
             }
 
             @Override
-            public boolean renewLease(
-                    QuotaLease lease, String nodeId, Duration extension) {
+            public boolean renewLease(QuotaLease lease, String nodeId, Duration extension) {
                 return delegate.renewLease(lease, nodeId, extension);
             }
 
@@ -503,18 +400,9 @@ class InMemoryCapacityAllocatorTest {
             }
         };
 
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
-                failingCoordinator,
-                new FixedAllocationStrategy(),
-                properties,
-                leaseStore,
-                clock
-        );
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(failingCoordinator, new FixedAllocationStrategy(), properties, leaseStore, clock);
 
-        IllegalStateException exception = assertThrows(
-                IllegalStateException.class,
-                allocator::releaseAll
-        );
+        IllegalStateException exception = assertThrows(IllegalStateException.class, allocator::releaseAll);
 
         assertEquals(1, exception.getSuppressed().length);
         assertEquals(2, releaseAttempts.get());
@@ -543,28 +431,14 @@ class InMemoryCapacityAllocatorTest {
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
 
         QuotaKey firstKey = createQuotaKey();
-        QuotaKey secondKey = new QuotaKey(
-                "test-policy",
-                new TrafficSubject("user-456", TrafficSubjectType.USER),
-                "/api/payments"
-        );
+        QuotaKey secondKey = new QuotaKey("test-policy", new TrafficSubject("user-456", TrafficSubjectType.USER), "/api/payments");
 
-        delegate.registerCapacity(
-                new GlobalCapacityKey(firstKey.getPolicyId(), firstKey.getResources()),
-                100
-        );
-        delegate.registerCapacity(
-                new GlobalCapacityKey(secondKey.getPolicyId(), secondKey.getResources()),
-                100
-        );
+        delegate.registerCapacity(new GlobalCapacityKey(firstKey.getPolicyId(), firstKey.getResources()), 100);
+        delegate.registerCapacity(new GlobalCapacityKey(secondKey.getPolicyId(), secondKey.getResources()), 100);
 
-        QuotaLease firstLease = delegate.acquireLease(
-                firstKey, "node-1", 20, Duration.ofSeconds(60)
-        ).orElseThrow();
+        QuotaLease firstLease = delegate.acquireLease(firstKey, "node-1", 20, Duration.ofSeconds(60)).orElseThrow();
 
-        QuotaLease secondLease = delegate.acquireLease(
-                secondKey, "node-1", 20, Duration.ofSeconds(60)
-        ).orElseThrow();
+        QuotaLease secondLease = delegate.acquireLease(secondKey, "node-1", 20, Duration.ofSeconds(60)).orElseThrow();
 
         leaseStore.save(firstLease);
         leaseStore.save(secondLease);
@@ -583,8 +457,7 @@ class InMemoryCapacityAllocatorTest {
             }
 
             @Override
-            public Optional<QuotaLease> acquireLease(
-                    QuotaKey key, String nodeId, long capacity, Duration duration) {
+            public Optional<QuotaLease> acquireLease(QuotaKey key, String nodeId, long capacity, Duration duration) {
                 return delegate.acquireLease(key, nodeId, capacity, duration);
             }
 
@@ -594,14 +467,12 @@ class InMemoryCapacityAllocatorTest {
             }
 
             @Override
-            public LeaseConsumptionResult tryConsume(
-                    QuotaLease lease, String nodeId, Instant time) {
+            public LeaseConsumptionResult tryConsume(QuotaLease lease, String nodeId, Instant time) {
                 return delegate.tryConsume(lease, nodeId, time);
             }
 
             @Override
-            public boolean renewLease(
-                    QuotaLease lease, String nodeId, Duration extension) {
+            public boolean renewLease(QuotaLease lease, String nodeId, Duration extension) {
                 return delegate.renewLease(lease, nodeId, extension);
             }
 
@@ -617,23 +488,12 @@ class InMemoryCapacityAllocatorTest {
             }
         };
 
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
-                coordinator,
-                new FixedAllocationStrategy(),
-                properties,
-                leaseStore,
-                clock
-        );
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(coordinator, new FixedAllocationStrategy(), properties, leaseStore, clock);
 
-        IllegalStateException exception = assertThrows(
-                IllegalStateException.class,
-                allocator::releaseAll
-        );
+        IllegalStateException exception = assertThrows(IllegalStateException.class, allocator::releaseAll);
 
         assertEquals(1, exception.getSuppressed().length);
-        assertTrue(
-                exception.getSuppressed()[0].getMessage().contains(firstLease.getLeaseId())
-        );
+        assertTrue(exception.getSuppressed()[0].getMessage().contains(firstLease.getLeaseId()));
         assertEquals(2, releaseAttempts.get());
 
         // Failed release remains tracked.
@@ -647,13 +507,9 @@ class InMemoryCapacityAllocatorTest {
     @Test
     void shouldAcquireNewLeaseWhenPolicyCapacityChanges() {
 
-        Clock clock = Clock.fixed(
-                Instant.parse("2026-08-28T10:00:00Z"),
-                ZoneOffset.UTC
-        );
+        Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
 
-        InMemoryLeaseCoordinator leaseCoordinator =
-                new InMemoryLeaseCoordinator(clock);
+        InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
 
         AllocationProperties allocationProperties = new AllocationProperties();
         allocationProperties.setNodeId("node-1");
@@ -661,51 +517,21 @@ class InMemoryCapacityAllocatorTest {
 
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
 
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
-                leaseCoordinator,
-                new FixedAllocationStrategy(),
-                allocationProperties,
-                leaseStore,
-                clock
-        );
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
 
         QuotaKey quotaKey = createQuotaKey();
 
-        leaseCoordinator.registerCapacity(
-                new GlobalCapacityKey(
-                        quotaKey.getPolicyId(),
-                        quotaKey.getResources()
-                ),
-                100
-        );
+        leaseCoordinator.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
 
-        TrafficPolicy originalPolicy = new TrafficPolicy(
-                "test-policy",
-                "Test Policy",
-                TrafficPolicyType.TOKEN_BUCKET,
-                PolicyStatus.ACTIVE,
-                40,
-                10,
-                Instant.parse("2026-08-28T09:00:00Z")
-        );
+        TrafficPolicy originalPolicy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 40, 10, Instant.parse("2026-08-28T09:00:00Z"));
 
-        TrafficPolicy updatedPolicy = new TrafficPolicy(
-                "test-policy",
-                "Test Policy",
-                TrafficPolicyType.TOKEN_BUCKET,
-                PolicyStatus.ACTIVE,
-                60,
-                10,
-                Instant.parse("2026-08-28T09:00:00Z")
-        );
+        TrafficPolicy updatedPolicy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 60, 10, Instant.parse("2026-08-28T09:00:00Z"));
 
-        QuotaLease originalLease =
-                allocator.allocate(originalPolicy, quotaKey).orElseThrow();
+        QuotaLease originalLease = allocator.allocate(originalPolicy, quotaKey).orElseThrow();
 
         assertEquals(40, originalLease.getAllocatedCapacity());
 
-        QuotaLease updatedLease =
-                allocator.allocate(updatedPolicy, quotaKey).orElseThrow();
+        QuotaLease updatedLease = allocator.allocate(updatedPolicy, quotaKey).orElseThrow();
 
         assertNotSame(originalLease, updatedLease);
         assertEquals(60, updatedLease.getAllocatedCapacity());
@@ -714,12 +540,7 @@ class InMemoryCapacityAllocatorTest {
         assertSame(updatedLease, leaseStore.find(quotaKey).orElseThrow());
 
         // The original lease must no longer be consumable.
-        LeaseConsumptionResult oldLeaseResult =
-                leaseCoordinator.tryConsume(
-                        originalLease,
-                        "node-1",
-                        clock.instant()
-                );
+        LeaseConsumptionResult oldLeaseResult = leaseCoordinator.tryConsume(originalLease, "node-1", clock.instant());
 
         assertFalse(oldLeaseResult.isConsumed());
     }
@@ -727,10 +548,7 @@ class InMemoryCapacityAllocatorTest {
     @Test
     void shouldNotAcquireReplacementWhenExistingLeaseReleaseFails() {
 
-        Clock clock = Clock.fixed(
-                Instant.parse("2026-08-28T10:00:00Z"),
-                ZoneOffset.UTC
-        );
+        Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
 
         InMemoryLeaseCoordinator delegate = new InMemoryLeaseCoordinator(clock);
 
@@ -741,17 +559,9 @@ class InMemoryCapacityAllocatorTest {
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         QuotaKey quotaKey = createQuotaKey();
 
-        delegate.registerCapacity(
-                new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()),
-                100
-        );
+        delegate.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
 
-        QuotaLease existingLease = delegate.acquireLease(
-                quotaKey,
-                "node-1",
-                40,
-                Duration.ofSeconds(60)
-        ).orElseThrow();
+        QuotaLease existingLease = delegate.acquireLease(quotaKey, "node-1", 40, Duration.ofSeconds(60)).orElseThrow();
 
         leaseStore.save(existingLease);
 
@@ -770,8 +580,7 @@ class InMemoryCapacityAllocatorTest {
             }
 
             @Override
-            public Optional<QuotaLease> acquireLease(
-                    QuotaKey key, String nodeId, long capacity, Duration duration) {
+            public Optional<QuotaLease> acquireLease(QuotaKey key, String nodeId, long capacity, Duration duration) {
                 acquisitionAttempts.incrementAndGet();
                 return delegate.acquireLease(key, nodeId, capacity, duration);
             }
@@ -780,15 +589,14 @@ class InMemoryCapacityAllocatorTest {
             public int recoverExpiredLeases(GlobalCapacityKey key) {
                 return delegate.recoverExpiredLeases(key);
             }
+
             @Override
-            public LeaseConsumptionResult tryConsume(
-                    QuotaLease lease, String nodeId, Instant time) {
+            public LeaseConsumptionResult tryConsume(QuotaLease lease, String nodeId, Instant time) {
                 return delegate.tryConsume(lease, nodeId, time);
             }
 
             @Override
-            public boolean renewLease(
-                    QuotaLease lease, String nodeId, Duration extension) {
+            public boolean renewLease(QuotaLease lease, String nodeId, Duration extension) {
                 return delegate.renewLease(lease, nodeId, extension);
             }
 
@@ -798,23 +606,9 @@ class InMemoryCapacityAllocatorTest {
             }
         };
 
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
-                failingCoordinator,
-                new FixedAllocationStrategy(),
-                properties,
-                leaseStore,
-                clock
-        );
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(failingCoordinator, new FixedAllocationStrategy(), properties, leaseStore, clock);
 
-        TrafficPolicy updatedPolicy = new TrafficPolicy(
-                "test-policy",
-                "Test Policy",
-                TrafficPolicyType.TOKEN_BUCKET,
-                PolicyStatus.ACTIVE,
-                60,
-                10,
-                Instant.parse("2026-08-28T09:00:00Z")
-        );
+        TrafficPolicy updatedPolicy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 60, 10, Instant.parse("2026-08-28T09:00:00Z"));
 
         Optional<QuotaLease> result = allocator.allocate(updatedPolicy, quotaKey);
 
