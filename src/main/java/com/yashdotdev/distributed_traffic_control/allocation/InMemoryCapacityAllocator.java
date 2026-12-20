@@ -36,9 +36,7 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
             }
 
             Instant currentTime = clock.instant();
-
             long allocationCapacity = allocationStrategy.determineCapacity(policy);
-
             Optional<QuotaLease> existingLease = leaseStore.find(quotaKey);
 
             if (existingLease.isPresent()) {
@@ -46,36 +44,23 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
 
                 if (lease.isExpired(currentTime)) {
                     leaseStore.remove(quotaKey);
-                }
-                else {
-                    boolean compatible =
-                            lease.hasRemainingCapacity()
-                                    && lease.getAllocatedCapacity() == allocationCapacity
-                                    && allocationProperties.getNodeId().equals(lease.getNodeId());
+                } else {
+                    boolean compatible = lease.hasRemainingCapacity() && lease.getAllocatedCapacity() == allocationCapacity && allocationProperties.getNodeId().equals(lease.getNodeId());
 
                     if (compatible) {
                         return existingLease;
                     }
-
                     boolean released = leaseCoordinator.releaseLease(lease);
-
                     if (!released) {
                         return Optional.empty();
                     }
-
                     leaseStore.remove(quotaKey);
                 }
             }
 
-            Optional<QuotaLease> newLease = leaseCoordinator.acquireLease(
-                    quotaKey,
-                    allocationProperties.getNodeId(),
-                    allocationCapacity,
-                    allocationProperties.getLeaseDuration()
-            );
-
+            Optional<QuotaLease> newLease = leaseCoordinator.acquireLease(quotaKey, allocationProperties.getNodeId(), allocationCapacity,
+                    allocationProperties.getLeaseDuration());
             newLease.ifPresent(leaseStore::save);
-
             return newLease;
         }
     }
@@ -87,18 +72,12 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
                 throw new IllegalStateException("Allocator is shutting down");
             }
 
-            LeaseConsumptionResult result = leaseCoordinator.tryConsume(
-                    lease,
-                    allocationProperties.getNodeId(),
-                    currentTime
-            );
-
+            LeaseConsumptionResult result = leaseCoordinator.tryConsume(lease, allocationProperties.getNodeId(), currentTime);
             if (!result.isConsumed()) {
                 leaseStore.remove(lease.getQuotaKey());
                 leaseCoordinator.releaseLease(lease);
                 return result;
             }
-
             if (result.getRemainingCapacity() == 0) {
                 leaseStore.remove(lease.getQuotaKey());
                 leaseCoordinator.releaseLease(lease);
@@ -115,9 +94,7 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
             }
 
             shuttingDown = true;
-
             List<RuntimeException> failures = new ArrayList<>();
-
             for (QuotaLease lease : leaseStore.findAll()) {
                 if (!allocationProperties.getNodeId().equals(lease.getNodeId())) {
                     continue;
@@ -125,29 +102,19 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
 
                 try {
                     boolean released = leaseCoordinator.releaseLease(lease);
-
                     if (released) {
                         leaseStore.remove(lease.getQuotaKey());
+                    } else {
+                        failures.add(new IllegalStateException("Lease " + lease.getLeaseId() + " could not be released during shutdown"));
                     }
-                    else {
-                        failures.add(new IllegalStateException(
-                                "Lease " + lease.getLeaseId()
-                                        + " could not be released during shutdown"
-                        ));
-                    }
-                }
-                catch (RuntimeException exception) {
+                } catch (RuntimeException exception) {
                     failures.add(exception);
                 }
             }
-
             if (!failures.isEmpty()) {
-                IllegalStateException shutdownException = new IllegalStateException(
-                        "Failed to release " + failures.size() + " lease(s) during shutdown"
-                );
-
+                IllegalStateException shutdownException = new IllegalStateException("Failed to release " + failures.size() +
+                        " lease(s) during shutdown");
                 failures.forEach(shutdownException::addSuppressed);
-
                 throw shutdownException;
             }
         }

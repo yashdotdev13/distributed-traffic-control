@@ -99,6 +99,101 @@ class RedisPolicyChangeIntegrationTest {
         }
     }
 
+    @Test
+    void shouldInvalidateGatewayCacheAfterRemotePolicyUpdate() throws Exception {
+        RedisPolicyStore gatewayOneStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        RedisPolicyStore gatewayTwoStore =
+                new RedisPolicyStore(redisTemplate, redisKeyBuilder);
+
+        PolicyScope scope = PolicyScope.resource(
+                "cache-invalidation-" + java.util.UUID.randomUUID()
+        );
+
+        TrafficPolicy originalPolicy = new TrafficPolicy(
+                "cache-policy",
+                "Cache Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                java.time.Duration.ofSeconds(60),
+                Instant.now(),
+                1
+        );
+
+        TrafficPolicy updatedPolicy = new TrafficPolicy(
+                "cache-policy",
+                "Cache Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                200,
+                20,
+                java.time.Duration.ofSeconds(60),
+                Instant.now(),
+                2
+        );
+
+        CountDownLatch invalidationLatch = new CountDownLatch(1);
+
+        PolicyChangeListener cacheInvalidationListener =
+                new RedisPolicyCacheInvalidationListener(gatewayOneStore);
+
+        PolicyChangeListener listener = event -> {
+            cacheInvalidationListener.onPolicyChange(event);
+            invalidationLatch.countDown();
+        };
+
+        RedisMessageListenerContainer gateway =
+                createGateway(listener);
+
+        try {
+            gateway.start();
+
+            gatewayOneStore.registerPolicy(scope, originalPolicy);
+
+            // Populate gateway one's local cache.
+            assertEquals(
+                    1,
+                    gatewayOneStore.findPolicy(scope).orElseThrow().getVersion()
+            );
+
+            // Simulate an update from another gateway.
+            gatewayTwoStore.registerPolicy(scope, updatedPolicy);
+
+            RedisPolicyChangePublisher publisher =
+                    new RedisPolicyChangePublisher(
+                            redisTemplate,
+                            jsonMapper,
+                            redisKeyBuilder
+                    );
+
+            publisher.publish(new PolicyChangeEvent(
+                    PolicyChangeType.UPDATED,
+                    scope,
+                    null,
+                    updatedPolicy.getPolicyId(),
+                    updatedPolicy.getVersion(),
+                    Instant.now()
+            ));
+
+            assertTrue(
+                    invalidationLatch.await(5, TimeUnit.SECONDS),
+                    "Gateway did not receive the cache invalidation event"
+            );
+
+            // Gateway one must now read the updated policy from Redis.
+            assertEquals(
+                    2,
+                    gatewayOneStore.findPolicy(scope).orElseThrow().getVersion()
+            );
+        } finally {
+            gateway.destroy();
+            gatewayOneStore.removePolicy(scope);
+        }
+    }
+
     private RedisMessageListenerContainer createGateway(
             PolicyChangeListener listener
     ) {
