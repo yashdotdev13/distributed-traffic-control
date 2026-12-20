@@ -23,6 +23,7 @@ import com.yashdotdev.distributed_traffic_control.traffic.algorithm.SlidingWindo
 import com.yashdotdev.distributed_traffic_control.traffic.algorithm.TokenBucketTrafficControlAlgorithm;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -60,6 +61,7 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(PolicyManagementService.class)
     public PolicyManagementService policyManagementService(
             PolicyStore policyStore,
             PolicyChangePublisher policyChangePublisher) {
@@ -69,6 +71,7 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(QuotaCoordinator.class)
     public QuotaCoordinator quotaCoordinator(
             Clock clock,
             TrafficControlAlgorithmResolver algorithmResolver) {
@@ -76,11 +79,13 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(LeaseStore.class)
     public LeaseStore leaseStore() {
         return new InMemoryLeaseStore();
     }
 
     @Bean
+    @ConditionalOnMissingBean(CapacityAllocator.class)
     public CapacityAllocator capacityAllocator(
             LeaseCoordinator leaseCoordinator,
             AllocationStrategy allocationStrategy,
@@ -116,6 +121,7 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(TrafficControlService.class)
     public TrafficControlService trafficControlService(
             TrafficDecisionEngine trafficDecisionEngine) {
         return new DefaultTrafficControlService(trafficDecisionEngine);
@@ -142,6 +148,7 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(TrafficControlAlgorithmResolver.class)
     public TrafficControlAlgorithmResolver trafficControlAlgorithmResolver(
             TokenBucketTrafficControlAlgorithm tokenBucketTrafficControlAlgorithm,
             FixedWindowTrafficControlAlgorithm fixedWindowTrafficControlAlgorithm,

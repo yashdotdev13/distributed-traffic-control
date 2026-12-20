@@ -9,6 +9,7 @@ import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyChangePublis
 import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyChangeSubscriber;
 import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyStore;
 import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -23,11 +24,13 @@ import io.micrometer.observation.ObservationRegistry;
 public class RedisInfrastructureConfiguration {
 
     @Bean
+    @ConditionalOnMissingBean(RedisKeyBuilder.class)
     public RedisKeyBuilder redisKeyBuilder(RedisKeyProperties properties) {
         return new RedisKeyBuilder(properties);
     }
 
     @Bean
+    @ConditionalOnMissingBean(RedisPolicyStore.class)
     public RedisPolicyStore policyStore(
             StringRedisTemplate redisTemplate,
             TrafficPolicy defaultTrafficPolicy,
@@ -43,6 +46,7 @@ public class RedisInfrastructureConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(LeaseCoordinator.class)
     public LeaseCoordinator leaseCoordinator(
             StringRedisTemplate redisTemplate,
             java.time.Clock clock,
@@ -56,6 +60,7 @@ public class RedisInfrastructureConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(PolicyChangePublisher.class)
     public PolicyChangePublisher policyChangePublisher(
             StringRedisTemplate redisTemplate,
             JsonMapper jsonMapper,
