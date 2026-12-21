@@ -7,6 +7,7 @@ import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
 import com.yashdotdev.distributed_traffic_control.quota.QuotaCoordinator;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficControlService;
+import com.yashdotdev.distributed_traffic_control.traffic.algorithm.TokenBucketTrafficControlAlgorithm;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.context.annotation.ImportCandidates;
@@ -85,6 +86,19 @@ class ConsumerIntegrationTest {
                 });
     }
 
+    @Test
+    void shouldUseConsumerProvidedTrafficControlAlgorithm() {
+        contextRunner
+                .withUserConfiguration(CustomAlgorithmBeans.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+
+                    assertThat(context).hasSingleBean(TokenBucketTrafficControlAlgorithm.class);
+                    assertThat(context).hasBean("customTokenBucketTrafficControlAlgorithm");
+                    assertThat(context).doesNotHaveBean("tokenBucketTrafficControlAlgorithm");
+                });
+    }
+
     @Configuration(proxyBeanMethods = false)
     static class CustomExtensionBeans {
 
@@ -117,6 +131,16 @@ class ConsumerIntegrationTest {
         RedisConnectionConfigurationValidator customRedisConnectionConfigurationValidator(
                 DataRedisProperties redisProperties) {
             return new RedisConnectionConfigurationValidator(redisProperties);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class CustomAlgorithmBeans {
+
+        @Bean
+        TokenBucketTrafficControlAlgorithm customTokenBucketTrafficControlAlgorithm(
+                java.time.Clock clock) {
+            return new TokenBucketTrafficControlAlgorithm(clock);
         }
     }
 }
