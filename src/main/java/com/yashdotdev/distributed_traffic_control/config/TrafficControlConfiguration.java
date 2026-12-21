@@ -134,16 +134,19 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(TokenBucketTrafficControlAlgorithm.class)
     public TokenBucketTrafficControlAlgorithm tokenBucketTrafficControlAlgorithm(Clock clock) {
         return new TokenBucketTrafficControlAlgorithm(clock);
     }
 
     @Bean
+    @ConditionalOnMissingBean(FixedWindowTrafficControlAlgorithm.class)
     public FixedWindowTrafficControlAlgorithm fixedWindowTrafficControlAlgorithm(Clock clock) {
         return new FixedWindowTrafficControlAlgorithm(clock);
     }
 
     @Bean
+    @ConditionalOnMissingBean(SlidingWindowTrafficControlAlgorithm.class)
     public SlidingWindowTrafficControlAlgorithm slidingWindowTrafficControlAlgorithm(Clock clock) {
         return new SlidingWindowTrafficControlAlgorithm(clock);
     }
