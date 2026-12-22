@@ -8,9 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.stereotype.Component;
 
-@Component
 public class GlobalCapacityBootstrap implements ApplicationRunner {
 
     private static final Logger logger = LoggerFactory.getLogger(GlobalCapacityBootstrap.class);

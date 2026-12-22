@@ -93,6 +93,17 @@ See [Architecture Overview](architecture/overview.md) for the detailed design.
 | Reference | API and configuration reference |
 | Contributing | Development workflow and contribution guidelines |
 
+## Integration Examples
+
+The repository includes two Spring Boot integration examples:
+
+| Example | Description |
+|---|---|
+| [Spring Boot REST Client](https://github.com/yashdotdev13/distributed-traffic-control/blob/main/examples/spring-boot-client/README.md) | Integrates with the traffic-control service through HTTP REST APIs. |
+| [Spring Boot Auto-Configuration Consumer](https://github.com/yashdotdev13/distributed-traffic-control/blob/main/examples/spring-boot-autoconfiguration-consumer/README.md) | Integrates directly with the library using Spring Boot auto-configuration and dependency injection. |
+
+Both examples demonstrate different integration approaches for applications using Distributed Traffic Control.
+
 ## Project status
 
 This is an actively developed engineering project. Its documentation distinguishes implemented functionality, tested behavior, historical benchmark results, and production-hardening considerations.

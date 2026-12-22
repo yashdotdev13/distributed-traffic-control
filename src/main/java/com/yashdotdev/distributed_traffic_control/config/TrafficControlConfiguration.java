@@ -11,7 +11,6 @@ import com.yashdotdev.distributed_traffic_control.lease.DistributedTokenBucket;
 import com.yashdotdev.distributed_traffic_control.lease.InMemoryLeaseStore;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseStore;
-import com.yashdotdev.distributed_traffic_control.lease.RedisLeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.monitoring.TrafficControlMetrics;
 import com.yashdotdev.distributed_traffic_control.policy.*;
 import com.yashdotdev.distributed_traffic_control.quota.InMemoryQuotaCoordinator;
@@ -24,22 +23,21 @@ import com.yashdotdev.distributed_traffic_control.traffic.algorithm.SlidingWindo
 import com.yashdotdev.distributed_traffic_control.traffic.algorithm.TokenBucketTrafficControlAlgorithm;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
-
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
-import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.listener.ChannelTopic;
-import org.springframework.data.redis.listener.RedisMessageListenerContainer;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
 import java.util.Map;
 
 @Configuration
-@Import(AllocationStrategyConfiguration.class)
+@Import({
+        AllocationStrategyConfiguration.class,
+        RedisInfrastructureConfiguration.class,
+        BootstrapConfiguration.class
+})
 @EnableConfigurationProperties({
         RedisKeyProperties.class,
         FailureHandlingProperties.class
@@ -64,32 +62,17 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
-    public RedisPolicyStore policyStore(
-            StringRedisTemplate redisTemplate,
-            TrafficPolicy defaultTrafficPolicy,
-            RedisKeyBuilder redisKeyBuilder) {
-
-        RedisPolicyStore policyStore = new RedisPolicyStore(
-                redisTemplate,
-                redisKeyBuilder);
-
-        policyStore.initializeDefaultPolicy(defaultTrafficPolicy);
-
-        return policyStore;
-    }
-
-    @Bean
+    @ConditionalOnMissingBean(PolicyManagementService.class)
     public PolicyManagementService policyManagementService(
             PolicyStore policyStore,
-            PolicyChangePublisher policyChangePublisher
-    ) {
+            PolicyChangePublisher policyChangePublisher) {
         return new DefaultPolicyManagementService(
                 policyStore,
-                policyChangePublisher
-        );
+                policyChangePublisher);
     }
 
     @Bean
+    @ConditionalOnMissingBean(QuotaCoordinator.class)
     public QuotaCoordinator quotaCoordinator(
             Clock clock,
             TrafficControlAlgorithmResolver algorithmResolver) {
@@ -97,24 +80,13 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
-    public LeaseCoordinator leaseCoordinator(
-            StringRedisTemplate redisTemplate,
-            Clock clock,
-            ObservationRegistry observationRegistry,
-            RedisKeyBuilder redisKeyBuilder) {
-        return new RedisLeaseCoordinator(
-                redisTemplate,
-                redisKeyBuilder,
-                clock,
-                observationRegistry);
-    }
-
-    @Bean
+    @ConditionalOnMissingBean(LeaseStore.class)
     public LeaseStore leaseStore() {
         return new InMemoryLeaseStore();
     }
 
     @Bean
+    @ConditionalOnMissingBean(CapacityAllocator.class)
     public CapacityAllocator capacityAllocator(
             LeaseCoordinator leaseCoordinator,
             AllocationStrategy allocationStrategy,
@@ -150,6 +122,7 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(TrafficControlService.class)
     public TrafficControlService trafficControlService(
             TrafficDecisionEngine trafficDecisionEngine) {
         return new DefaultTrafficControlService(trafficDecisionEngine);
@@ -161,26 +134,25 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
-    public RedisKeyBuilder redisKeyBuilder(RedisKeyProperties properties) {
-        return new RedisKeyBuilder(properties);
-    }
-
-    @Bean
+    @ConditionalOnMissingBean(TokenBucketTrafficControlAlgorithm.class)
     public TokenBucketTrafficControlAlgorithm tokenBucketTrafficControlAlgorithm(Clock clock) {
         return new TokenBucketTrafficControlAlgorithm(clock);
     }
 
     @Bean
+    @ConditionalOnMissingBean(FixedWindowTrafficControlAlgorithm.class)
     public FixedWindowTrafficControlAlgorithm fixedWindowTrafficControlAlgorithm(Clock clock) {
         return new FixedWindowTrafficControlAlgorithm(clock);
     }
 
     @Bean
+    @ConditionalOnMissingBean(SlidingWindowTrafficControlAlgorithm.class)
     public SlidingWindowTrafficControlAlgorithm slidingWindowTrafficControlAlgorithm(Clock clock) {
         return new SlidingWindowTrafficControlAlgorithm(clock);
     }
 
     @Bean
+    @ConditionalOnMissingBean(TrafficControlAlgorithmResolver.class)
     public TrafficControlAlgorithmResolver trafficControlAlgorithmResolver(
             TokenBucketTrafficControlAlgorithm tokenBucketTrafficControlAlgorithm,
             FixedWindowTrafficControlAlgorithm fixedWindowTrafficControlAlgorithm,
@@ -190,53 +162,5 @@ public class TrafficControlConfiguration {
                 TrafficPolicyType.TOKEN_BUCKET, tokenBucketTrafficControlAlgorithm,
                 TrafficPolicyType.FIXED_WINDOW, fixedWindowTrafficControlAlgorithm,
                 TrafficPolicyType.SLIDING_WINDOW, slidingWindowTrafficControlAlgorithm));
-    }
-
-    @Bean
-    public PolicyChangePublisher policyChangePublisher(
-            StringRedisTemplate redisTemplate,
-            JsonMapper jsonMapper,
-            RedisKeyBuilder redisKeyBuilder
-    ) {
-        return new RedisPolicyChangePublisher(
-                redisTemplate,
-                jsonMapper,
-                redisKeyBuilder
-        );
-    }
-
-    @Bean
-    public RedisMessageListenerContainer redisMessageListenerContainer(
-            RedisConnectionFactory connectionFactory,
-            RedisKeyBuilder redisKeyBuilder,
-            RedisPolicyChangeSubscriber subscriber
-    ) {
-        RedisMessageListenerContainer container =
-                new RedisMessageListenerContainer();
-
-        container.setConnectionFactory(connectionFactory);
-
-        container.addMessageListener(
-                subscriber,
-                new ChannelTopic(redisKeyBuilder.policyChangesChannel())
-        );
-
-        return container;
-    }
-
-    @Bean
-    public PolicyChangeListener policyChangeListener(RedisPolicyStore policyStore) {
-        return new RedisPolicyCacheInvalidationListener(policyStore);
-    }
-
-    @Bean
-    public RedisPolicyChangeSubscriber redisPolicyChangeSubscriber(
-            JsonMapper jsonMapper,
-            PolicyChangeListener policyChangeListener
-    ) {
-        return new RedisPolicyChangeSubscriber(
-                jsonMapper,
-                policyChangeListener
-        );
     }
 }
