@@ -120,6 +120,13 @@ mvn -f examples/spring-boot-client/pom.xml clean verify
 
 The tests cover the REST client integration and traffic decision service behavior.
 
+## Run Tests
+
+From the repository root:
+
+```powershell
+.\mvnw.cmd -f .\examples\spring-boot-autoconfiguration-consumer\pom.xml test
+
 ## 7. Stop the Environment
 
 Stop the consumer using `Ctrl+C`.
