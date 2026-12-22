@@ -31,7 +31,8 @@ RUN apt-get update \
         --no-create-home appuser
 
 # Copy only the packaged application
-COPY --from=build --chown=10001:10001 /app/target/*.jar /app/app.jar
+COPY --from=build --chown=10001:10001 /app/target/*-exec.jar /app/app.jar
+COPY --chown=10001:10001 config/application.properties /app/config/application.properties
 
 USER 10001:10001
 
