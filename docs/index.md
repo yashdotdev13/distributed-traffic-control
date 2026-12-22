@@ -99,8 +99,8 @@ The repository includes two Spring Boot integration examples:
 
 | Example | Description |
 |---|---|
-| [Spring Boot REST Client](../examples/spring-boot-client/README.md) | Integrates with the traffic-control service through HTTP REST APIs. |
-| [Spring Boot Auto-Configuration Consumer](../examples/spring-boot-autoconfiguration-consumer/README.md) | Integrates directly with the library using Spring Boot auto-configuration and dependency injection. |
+| [Spring Boot REST Client](https://github.com/yashdotdev13/distributed-traffic-control/blob/main/examples/spring-boot-client/README.md) | Integrates with the traffic-control service through HTTP REST APIs. |
+| [Spring Boot Auto-Configuration Consumer](https://github.com/yashdotdev13/distributed-traffic-control/blob/main/examples/spring-boot-autoconfiguration-consumer/README.md) | Integrates directly with the library using Spring Boot auto-configuration and dependency injection. |
 
 Both examples demonstrate different integration approaches for applications using Distributed Traffic Control.
 
