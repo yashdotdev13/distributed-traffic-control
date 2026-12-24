@@ -178,11 +178,16 @@ class TrafficDecisionEngineTest {
                 createTrafficDecisionEngine(
                         policy,
                         new InMemoryQuotaCoordinator(clock),
-                        new InMemoryTokenBucketCoordinator(clock));
+                        new InMemoryTokenBucketCoordinator());
         TrafficRequest request = new TrafficRequest("request-1", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders", Instant.now(clock));
         TrafficDecision firstDecision = trafficDecisionEngine.evaluate(request);
         TrafficDecision secondDecision = trafficDecisionEngine.evaluate(request);
         clock.advanceSeconds(1);
+        request = new TrafficRequest(
+                "request-2",
+                new TrafficSubject("user-123", TrafficSubjectType.USER),
+                "/api/orders",
+                Instant.now(clock));
         TrafficDecision thirdDecision = trafficDecisionEngine.evaluate(request);
         assertTrue(firstDecision.isAllowed());
         assertFalse(secondDecision.isAllowed());
@@ -199,7 +204,7 @@ class TrafficDecisionEngineTest {
                 createTrafficDecisionEngine(
                         policy,
                         new InMemoryQuotaCoordinator(clock),
-                        new InMemoryTokenBucketCoordinator(clock));
+                        new InMemoryTokenBucketCoordinator());
         TrafficRequest request = new TrafficRequest("request-1", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders", Instant.now(clock));
 
         for (int i = 0; i < capacity; i++) {
@@ -210,6 +215,11 @@ class TrafficDecisionEngineTest {
         TrafficDecision exhaustedDecision = trafficDecisionEngine.evaluate(request);
         assertFalse(exhaustedDecision.isAllowed());
         clock.advanceSeconds(10);
+        request = new TrafficRequest(
+                "request-2",
+                new TrafficSubject("user-123", TrafficSubjectType.USER),
+                "/api/orders",
+                Instant.now(clock));
         int allowedRequests = 0;
 
         for (int i = 0; i < capacity + 1; i++) {
@@ -243,7 +253,13 @@ class TrafficDecisionEngineTest {
 
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
         LeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "test-node",
+                Duration.ofSeconds(30),
+                leaseStore,
+                clock);
         TrafficDecisionEngine trafficDecisionEngine =
                 new TrafficDecisionEngine(
                         new InMemoryPolicyProvider(policy),

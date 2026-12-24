@@ -13,6 +13,7 @@ public class AllocationStrategyConfiguration {
     @ConditionalOnMissingBean(AllocationStrategy.class)
     public AllocationStrategy allocationStrategy(
             AllocationProperties allocationProperties) {
-        return new FixedAllocationStrategy(allocationProperties);
+        return new FixedAllocationStrategy(
+                allocationProperties.getLeaseCapacity());
     }
 }

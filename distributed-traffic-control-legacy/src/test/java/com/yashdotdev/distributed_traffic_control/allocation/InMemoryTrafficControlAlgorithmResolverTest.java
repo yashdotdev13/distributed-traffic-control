@@ -1,6 +1,7 @@
 package com.yashdotdev.distributed_traffic_control.allocation;
 
 import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicyType;
+import com.yashdotdev.distributed_traffic_control.traffic.algorithm.TokenBucketTrafficControlAlgorithm;
 import com.yashdotdev.distributed_traffic_control.traffic.algorithm.TrafficControlAlgorithm;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,8 @@ class InMemoryTrafficControlAlgorithmResolverTest {
     @Test
     void shouldResolveRegisteredAlgorithm() {
 
-        TrafficControlAlgorithm tokenBucketAlgorithm = new TokenBucketAlgorithm(Clock.systemUTC());
+        TrafficControlAlgorithm tokenBucketAlgorithm =
+                new TokenBucketTrafficControlAlgorithm(Clock.systemUTC());
         TrafficControlAlgorithmResolver resolver = new InMemoryTrafficControlAlgorithmResolver(Map.of(TrafficPolicyType.TOKEN_BUCKET, tokenBucketAlgorithm));
         TrafficControlAlgorithm resolvedAlgorithm = resolver.resolve(TrafficPolicyType.TOKEN_BUCKET);
         assertSame(tokenBucketAlgorithm, resolvedAlgorithm);

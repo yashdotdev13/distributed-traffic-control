@@ -26,12 +26,14 @@ class InMemoryCapacityAllocatorTest {
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
 
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
-        AllocationStrategy allocationStrategy = new FixedAllocationStrategy();
-        AllocationProperties allocationProperties = new AllocationProperties();
-        allocationProperties.setNodeId("node-1");
-        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(leaseCoordinator, allocationStrategy, allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
         QuotaKey quotaKey = createQuotaKey();
 
         TrafficPolicy policy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 40, 10, Instant.parse("2026-08-28T09:00:00Z"));
@@ -50,12 +52,14 @@ class InMemoryCapacityAllocatorTest {
 
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
-        AllocationStrategy allocationStrategy = new FixedAllocationStrategy();
-        AllocationProperties allocationProperties = new AllocationProperties();
-        allocationProperties.setNodeId("node-1");
-        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(leaseCoordinator, allocationStrategy, allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
         QuotaKey quotaKey = createQuotaKey();
 
         TrafficPolicy policy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 40, 10, Instant.parse("2026-08-28T09:00:00Z"));
@@ -75,12 +79,14 @@ class InMemoryCapacityAllocatorTest {
 
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
-        AllocationStrategy allocationStrategy = new FixedAllocationStrategy();
-        AllocationProperties allocationProperties = new AllocationProperties();
-        allocationProperties.setNodeId("node-1");
-        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(leaseCoordinator, allocationStrategy, allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
         QuotaKey quotaKey = createQuotaKey();
         TrafficPolicy policy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 40, 10, Instant.parse("2026-08-28T09:00:00Z"));
         leaseCoordinator.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
@@ -98,11 +104,14 @@ class InMemoryCapacityAllocatorTest {
 
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
-        AllocationProperties allocationProperties = new AllocationProperties();
-        allocationProperties.setNodeId("node-1");
-        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
         QuotaKey quotaKey = createQuotaKey();
         TrafficPolicy policy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 40, 10, Instant.parse("2026-08-28T09:00:00Z"));
         leaseCoordinator.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
@@ -120,11 +129,14 @@ class InMemoryCapacityAllocatorTest {
     void shouldAcquireNewLeaseWhenExistingLeaseIsExhausted() {
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
-        AllocationProperties allocationProperties = new AllocationProperties();
-        allocationProperties.setNodeId("node-1");
-        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
         QuotaKey quotaKey = createQuotaKey();
         TrafficPolicy policy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 2, 10, Instant.parse("2026-08-28T09:00:00Z"));
 
@@ -156,12 +168,15 @@ class InMemoryCapacityAllocatorTest {
 
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:02:00Z"), ZoneOffset.UTC);
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
-        AllocationProperties allocationProperties = new AllocationProperties();
-        allocationProperties.setNodeId("node-1");
-        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
 
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator capacityAllocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
         QuotaKey quotaKey = createQuotaKey();
         TrafficPolicy policy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 2, 10, Instant.parse("2026-08-28T09:00:00Z"));
         leaseCoordinator.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
@@ -229,11 +244,14 @@ class InMemoryCapacityAllocatorTest {
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
 
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
-        AllocationProperties allocationProperties = new AllocationProperties();
-        allocationProperties.setNodeId("node-1");
-        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
         QuotaKey quotaKey = createQuotaKey();
         GlobalCapacityKey capacityKey = new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
         leaseCoordinator.registerCapacity(capacityKey, 100);
@@ -255,13 +273,15 @@ class InMemoryCapacityAllocatorTest {
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
 
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
-        AllocationProperties allocationProperties = new AllocationProperties();
-        allocationProperties.setNodeId("node-1");
-        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
 
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(leaseCoordinator,
-                new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
         QuotaKey quotaKey = createQuotaKey();
         GlobalCapacityKey capacityKey = new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources());
         leaseCoordinator.registerCapacity(capacityKey, 100);
@@ -283,12 +303,15 @@ class InMemoryCapacityAllocatorTest {
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
 
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
-        AllocationProperties allocationProperties = new AllocationProperties();
-        allocationProperties.setNodeId("node-1");
-        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
 
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
 
         QuotaKey quotaKey = createQuotaKey();
         leaseCoordinator.registerCapacity(new GlobalCapacityKey(quotaKey.getPolicyId(), quotaKey.getResources()), 100);
@@ -308,12 +331,15 @@ class InMemoryCapacityAllocatorTest {
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
 
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
-        AllocationProperties allocationProperties = new AllocationProperties();
-        allocationProperties.setNodeId("node-1");
-        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
 
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
 
         QuotaKey quotaKey = createQuotaKey();
 
@@ -335,10 +361,6 @@ class InMemoryCapacityAllocatorTest {
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
 
         InMemoryLeaseCoordinator delegate = new InMemoryLeaseCoordinator(clock);
-
-        AllocationProperties properties = new AllocationProperties();
-        properties.setNodeId("node-1");
-        properties.setLeaseDuration(Duration.ofSeconds(60));
 
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
 
@@ -400,7 +422,13 @@ class InMemoryCapacityAllocatorTest {
             }
         };
 
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(failingCoordinator, new FixedAllocationStrategy(), properties, leaseStore, clock);
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
+                failingCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
 
         IllegalStateException exception = assertThrows(IllegalStateException.class, allocator::releaseAll);
 
@@ -423,10 +451,6 @@ class InMemoryCapacityAllocatorTest {
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
 
         InMemoryLeaseCoordinator delegate = new InMemoryLeaseCoordinator(clock);
-
-        AllocationProperties properties = new AllocationProperties();
-        properties.setNodeId("node-1");
-        properties.setLeaseDuration(Duration.ofSeconds(60));
 
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
 
@@ -488,7 +512,13 @@ class InMemoryCapacityAllocatorTest {
             }
         };
 
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(coordinator, new FixedAllocationStrategy(), properties, leaseStore, clock);
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
+                coordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
 
         IllegalStateException exception = assertThrows(IllegalStateException.class, allocator::releaseAll);
 
@@ -511,13 +541,15 @@ class InMemoryCapacityAllocatorTest {
 
         InMemoryLeaseCoordinator leaseCoordinator = new InMemoryLeaseCoordinator(clock);
 
-        AllocationProperties allocationProperties = new AllocationProperties();
-        allocationProperties.setNodeId("node-1");
-        allocationProperties.setLeaseDuration(Duration.ofSeconds(60));
-
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
 
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(leaseCoordinator, new FixedAllocationStrategy(), allocationProperties, leaseStore, clock);
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
 
         QuotaKey quotaKey = createQuotaKey();
 
@@ -551,10 +583,6 @@ class InMemoryCapacityAllocatorTest {
         Clock clock = Clock.fixed(Instant.parse("2026-08-28T10:00:00Z"), ZoneOffset.UTC);
 
         InMemoryLeaseCoordinator delegate = new InMemoryLeaseCoordinator(clock);
-
-        AllocationProperties properties = new AllocationProperties();
-        properties.setNodeId("node-1");
-        properties.setLeaseDuration(Duration.ofSeconds(60));
 
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         QuotaKey quotaKey = createQuotaKey();
@@ -606,7 +634,13 @@ class InMemoryCapacityAllocatorTest {
             }
         };
 
-        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(failingCoordinator, new FixedAllocationStrategy(), properties, leaseStore, clock);
+        InMemoryCapacityAllocator allocator = new InMemoryCapacityAllocator(
+                failingCoordinator,
+                new FixedAllocationStrategy(),
+                "node-1",
+                Duration.ofSeconds(60),
+                leaseStore,
+                clock);
 
         TrafficPolicy updatedPolicy = new TrafficPolicy("test-policy", "Test Policy", TrafficPolicyType.TOKEN_BUCKET, PolicyStatus.ACTIVE, 60, 10, Instant.parse("2026-08-28T09:00:00Z"));
 
@@ -621,3 +655,4 @@ class InMemoryCapacityAllocatorTest {
         return new QuotaKey("test-policy", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders");
     }
 }
+
