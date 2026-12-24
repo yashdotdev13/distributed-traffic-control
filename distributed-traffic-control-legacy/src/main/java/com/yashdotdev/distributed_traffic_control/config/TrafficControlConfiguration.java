@@ -93,10 +93,12 @@ public class TrafficControlConfiguration {
             AllocationProperties allocationProperties,
             LeaseStore leaseStore,
             Clock clock) {
+
         return new InMemoryCapacityAllocator(
                 leaseCoordinator,
                 allocationStrategy,
-                allocationProperties,
+                allocationProperties.getNodeId(),
+                allocationProperties.getLeaseDuration(),
                 leaseStore,
                 clock);
     }

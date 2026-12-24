@@ -6,20 +6,20 @@ import com.yashdotdev.distributed_traffic_control.lease.LeaseStore;
 import com.yashdotdev.distributed_traffic_control.lease.QuotaLease;
 import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
 import com.yashdotdev.distributed_traffic_control.quota.QuotaKey;
-import lombok.RequiredArgsConstructor;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-@RequiredArgsConstructor
 public class InMemoryCapacityAllocator implements CapacityAllocator {
 
     private final LeaseCoordinator leaseCoordinator;
     private final AllocationStrategy allocationStrategy;
-    private final AllocationProperties allocationProperties;
+    private final String nodeId;
+    private final Duration leaseDuration;
     private final LeaseStore leaseStore;
     private final Clock clock;
 
@@ -27,6 +27,20 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
 
     private boolean shuttingDown;
 
+    public InMemoryCapacityAllocator(
+            LeaseCoordinator leaseCoordinator,
+            AllocationStrategy allocationStrategy,
+            String nodeId,
+            Duration leaseDuration,
+            LeaseStore leaseStore,
+            Clock clock) {
+        this.leaseCoordinator = leaseCoordinator;
+        this.allocationStrategy = allocationStrategy;
+        this.nodeId = nodeId;
+        this.leaseDuration = leaseDuration;
+        this.leaseStore = leaseStore;
+        this.clock = clock;
+    }
 
     @Override
     public Optional<QuotaLease> allocate(TrafficPolicy policy, QuotaKey quotaKey) {
@@ -44,12 +58,16 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
 
                 if (lease.isExpired(currentTime)) {
                     leaseStore.remove(quotaKey);
-                } else {
-                    boolean compatible = lease.hasRemainingCapacity() && lease.getAllocatedCapacity() == allocationCapacity && allocationProperties.getNodeId().equals(lease.getNodeId());
+                }
+                else {
+                    boolean compatible = lease.hasRemainingCapacity()
+                            && lease.getAllocatedCapacity() == allocationCapacity
+                            && nodeId.equals(lease.getNodeId());
 
                     if (compatible) {
                         return existingLease;
                     }
+
                     boolean released = leaseCoordinator.releaseLease(lease);
                     if (!released) {
                         return Optional.empty();
@@ -58,8 +76,12 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
                 }
             }
 
-            Optional<QuotaLease> newLease = leaseCoordinator.acquireLease(quotaKey, allocationProperties.getNodeId(), allocationCapacity,
-                    allocationProperties.getLeaseDuration());
+            Optional<QuotaLease> newLease = leaseCoordinator.acquireLease(
+                    quotaKey,
+                    nodeId,
+                    allocationCapacity,
+                    leaseDuration);
+
             newLease.ifPresent(leaseStore::save);
             return newLease;
         }
@@ -72,16 +94,20 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
                 throw new IllegalStateException("Allocator is shutting down");
             }
 
-            LeaseConsumptionResult result = leaseCoordinator.tryConsume(lease, allocationProperties.getNodeId(), currentTime);
+            LeaseConsumptionResult result =
+                    leaseCoordinator.tryConsume(lease, nodeId, currentTime);
+
             if (!result.isConsumed()) {
                 leaseStore.remove(lease.getQuotaKey());
                 leaseCoordinator.releaseLease(lease);
                 return result;
             }
+
             if (result.getRemainingCapacity() == 0) {
                 leaseStore.remove(lease.getQuotaKey());
                 leaseCoordinator.releaseLease(lease);
             }
+
             return result;
         }
     }
@@ -95,8 +121,9 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
 
             shuttingDown = true;
             List<RuntimeException> failures = new ArrayList<>();
+
             for (QuotaLease lease : leaseStore.findAll()) {
-                if (!allocationProperties.getNodeId().equals(lease.getNodeId())) {
+                if (!nodeId.equals(lease.getNodeId())) {
                     continue;
                 }
 
@@ -104,16 +131,24 @@ public class InMemoryCapacityAllocator implements CapacityAllocator {
                     boolean released = leaseCoordinator.releaseLease(lease);
                     if (released) {
                         leaseStore.remove(lease.getQuotaKey());
-                    } else {
-                        failures.add(new IllegalStateException("Lease " + lease.getLeaseId() + " could not be released during shutdown"));
                     }
-                } catch (RuntimeException exception) {
+                    else {
+                        failures.add(new IllegalStateException(
+                                "Lease " + lease.getLeaseId()
+                                        + " could not be released during shutdown"));
+                    }
+                }
+                catch (RuntimeException exception) {
                     failures.add(exception);
                 }
             }
+
             if (!failures.isEmpty()) {
-                IllegalStateException shutdownException = new IllegalStateException("Failed to release " + failures.size() +
-                        " lease(s) during shutdown");
+                IllegalStateException shutdownException =
+                        new IllegalStateException(
+                                "Failed to release " + failures.size()
+                                        + " lease(s) during shutdown");
+
                 failures.forEach(shutdownException::addSuppressed);
                 throw shutdownException;
             }
