@@ -47,3 +47,4 @@ class CapacityAllocatorShutdownHandlerTest {
         verify(allocator).releaseAll();
     }
 }
+

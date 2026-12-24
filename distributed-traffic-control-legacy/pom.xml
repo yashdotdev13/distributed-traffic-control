@@ -87,6 +87,11 @@
             <artifactId>spring-boot-restclient</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>com.yashdotdev</groupId>
+            <artifactId>distributed-traffic-control-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
     </dependencies>
 
     <build>

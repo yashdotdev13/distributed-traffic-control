@@ -86,7 +86,7 @@ class TrafficDecisionEngineTest {
                 noOpAllocator,
                 null,
                 null,
-                new InMemoryDistributedTokenBucket()
+                new InMemoryTokenBucketCoordinator()
         );
 
         TrafficSubject subject =
@@ -178,7 +178,7 @@ class TrafficDecisionEngineTest {
                 createTrafficDecisionEngine(
                         policy,
                         new InMemoryQuotaCoordinator(clock),
-                        new InMemoryDistributedTokenBucket(clock));
+                        new InMemoryTokenBucketCoordinator(clock));
         TrafficRequest request = new TrafficRequest("request-1", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders", Instant.now(clock));
         TrafficDecision firstDecision = trafficDecisionEngine.evaluate(request);
         TrafficDecision secondDecision = trafficDecisionEngine.evaluate(request);
@@ -199,7 +199,7 @@ class TrafficDecisionEngineTest {
                 createTrafficDecisionEngine(
                         policy,
                         new InMemoryQuotaCoordinator(clock),
-                        new InMemoryDistributedTokenBucket(clock));
+                        new InMemoryTokenBucketCoordinator(clock));
         TrafficRequest request = new TrafficRequest("request-1", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders", Instant.now(clock));
 
         for (int i = 0; i < capacity; i++) {
@@ -251,7 +251,7 @@ class TrafficDecisionEngineTest {
                         capacityAllocator,
                         null,
                         null,
-                        new InMemoryDistributedTokenBucket());
+                        new InMemoryTokenBucketCoordinator());
         TrafficRequest request = new TrafficRequest("request-1", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders", Instant.parse("2026-08-28T10:00:00Z"));
         TrafficDecision firstDecision = trafficDecisionEngine.evaluate(request);
         TrafficDecision secondDecision = trafficDecisionEngine.evaluate(request);
@@ -292,7 +292,7 @@ class TrafficDecisionEngineTest {
                 noOpCapacityAllocator,
                 null,
                 null,
-                new InMemoryDistributedTokenBucket());
+                new InMemoryTokenBucketCoordinator());
     }
 
     @Test
@@ -329,7 +329,7 @@ class TrafficDecisionEngineTest {
                         capacityAllocator,
                         null,
                         null,
-                        new InMemoryDistributedTokenBucket());
+                        new InMemoryTokenBucketCoordinator());
 
         TrafficRequest request = new TrafficRequest("request-1", new TrafficSubject("user-123", TrafficSubjectType.USER), "/api/orders", Instant.parse("2026-08-28T10:00:00Z"));
 
@@ -366,7 +366,7 @@ class TrafficDecisionEngineTest {
         provider.registerPolicy(PolicyScope.tenant("tenant-123"), tenantPolicy);
 
         TrafficDecisionEngine engine = createTrafficDecisionEngine(
-                provider, new InMemoryDistributedTokenBucket());
+                provider, new InMemoryTokenBucketCoordinator());
 
         TrafficRequest request = new TrafficRequest(
                 "request-1",
@@ -396,8 +396,8 @@ class TrafficDecisionEngineTest {
         provider.registerPolicy(PolicyScope.global(), globalPolicy);
         provider.registerPolicy(PolicyScope.tenant("tenant-123"), tenantPolicy);
 
-        InMemoryDistributedTokenBucket tokenBucket =
-                new InMemoryDistributedTokenBucket();
+        InMemoryTokenBucketCoordinator tokenBucket =
+                new InMemoryTokenBucketCoordinator();
 
         // Exhaust the tenant policy before evaluating the request.
         tokenBucket.tryConsume(
@@ -439,7 +439,7 @@ class TrafficDecisionEngineTest {
         provider.registerPolicy(PolicyScope.tenant("tenant-123"), tenantPolicy);
 
         TrafficDecisionEngine engine = createTrafficDecisionEngine(
-                provider, new InMemoryDistributedTokenBucket());
+                provider, new InMemoryTokenBucketCoordinator());
 
         TrafficRequest request = new TrafficRequest(
                 "request-3",
@@ -498,7 +498,7 @@ class TrafficDecisionEngineTest {
                 10,
                 Instant.now());
 
-        DistributedTokenBucket failingTokenBucket = new DistributedTokenBucket() {
+        TokenBucketCoordinator failingTokenBucket = new TokenBucketCoordinator() {
             @Override
             public long tryConsume(
                     GlobalCapacityKey capacityKey,
@@ -573,7 +573,7 @@ class TrafficDecisionEngineTest {
 
     private TrafficDecisionEngine createTrafficDecisionEngine(
             InMemoryPolicyProvider provider,
-            InMemoryDistributedTokenBucket tokenBucket) {
+            InMemoryTokenBucketCoordinator tokenBucket) {
 
         CapacityAllocator noOpAllocator = new CapacityAllocator() {
             @Override
@@ -608,7 +608,7 @@ class TrafficDecisionEngineTest {
     private TrafficDecisionEngine createTrafficDecisionEngine(
             TrafficPolicy policy,
             InMemoryQuotaCoordinator quotaCoordinator,
-            InMemoryDistributedTokenBucket distributedTokenBucket) {
+            InMemoryTokenBucketCoordinator tokenBucketCoordinator) {
 
         CapacityAllocator noOpCapacityAllocator = new CapacityAllocator() {
             @Override
@@ -636,7 +636,7 @@ class TrafficDecisionEngineTest {
                 noOpCapacityAllocator,
                 null,
                 null,
-                distributedTokenBucket);
+                tokenBucketCoordinator);
     }
 
     private static class MutableClock extends Clock {
@@ -667,3 +667,4 @@ class TrafficDecisionEngineTest {
         }
     }
 }
+

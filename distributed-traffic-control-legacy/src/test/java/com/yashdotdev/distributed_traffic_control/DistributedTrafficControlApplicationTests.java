@@ -44,3 +44,4 @@ class DistributedTrafficControlApplicationTests {
 				failureHandlingProperties.getRedisStrategy());
 	}
 }
+

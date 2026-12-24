@@ -32,3 +32,4 @@ class RedisKeyEnvironmentVariableTest {
         assertEquals(expected, ((RedisLeaseCoordinator) leaseCoordinator).getKeyBuilder().getNamespace());
     }
 }
+

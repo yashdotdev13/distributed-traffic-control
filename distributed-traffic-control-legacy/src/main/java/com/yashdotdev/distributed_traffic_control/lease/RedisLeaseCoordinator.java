@@ -15,7 +15,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public class RedisLeaseCoordinator
-        implements LeaseCoordinator, DistributedTokenBucket {
+        implements LeaseCoordinator, TokenBucketCoordinator {
 
     private static final String DEFAULT_NAMESPACE = "traffic-control";
 
