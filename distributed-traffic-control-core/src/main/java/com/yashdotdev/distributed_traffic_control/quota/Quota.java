@@ -1,12 +1,9 @@
 package com.yashdotdev.distributed_traffic_control.quota;
 
-import lombok.Getter;
-
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 
-@Getter
 public class Quota {
 
     private final QuotaKey quotaKey;
@@ -22,8 +19,7 @@ public class Quota {
             QuotaKey quotaKey,
             long capacity,
             long availableCapacity,
-            Instant lastRefilledAt
-    ) {
+            Instant lastRefilledAt) {
         this(quotaKey, capacity, availableCapacity, lastRefilledAt, lastRefilledAt);
     }
 
@@ -32,22 +28,19 @@ public class Quota {
             long capacity,
             long availableCapacity,
             Instant lastRefilledAt,
-            Instant windowStartedAt
-    ) {
+            Instant windowStartedAt) {
+
         this.quotaKey = Objects.requireNonNull(
-                quotaKey, "quotaKey must not be null"
-        );
+                quotaKey, "quotaKey must not be null");
 
         if (capacity <= 0) {
             throw new IllegalArgumentException(
-                    "capacity must be greater than zero"
-            );
+                    "capacity must be greater than zero");
         }
 
         if (availableCapacity < 0 || availableCapacity > capacity) {
             throw new IllegalArgumentException(
-                    "availableCapacity must be between zero and capacity"
-            );
+                    "availableCapacity must be between zero and capacity");
         }
 
         this.capacity = capacity;
@@ -55,12 +48,42 @@ public class Quota {
         this.consumedCapacity = capacity - availableCapacity;
 
         this.lastRefilledAt = Objects.requireNonNull(
-                lastRefilledAt, "lastRefilledAt must not be null"
-        );
+                lastRefilledAt, "lastRefilledAt must not be null");
 
         this.windowStartedAt = Objects.requireNonNull(
-                windowStartedAt, "windowStartedAt must not be null"
-        );
+                windowStartedAt, "windowStartedAt must not be null");
+    }
+
+    public QuotaKey getQuotaKey() {
+        return quotaKey;
+    }
+
+    public long getCapacity() {
+        return capacity;
+    }
+
+    public long getAvailableCapacity() {
+        return availableCapacity;
+    }
+
+    public long getAppliedRefillRate() {
+        return appliedRefillRate;
+    }
+
+    public long getConsumedCapacity() {
+        return consumedCapacity;
+    }
+
+    public Instant getLastRefilledAt() {
+        return lastRefilledAt;
+    }
+
+    public Instant getWindowStartedAt() {
+        return windowStartedAt;
+    }
+
+    public Duration getAppliedWindowDuration() {
+        return appliedWindowDuration;
     }
 
     public boolean hasAvailableCapacity() {
@@ -70,11 +93,11 @@ public class Quota {
     public boolean hasRefillRate(long refillRate) {
         return appliedRefillRate == refillRate;
     }
+
     public void consume() {
         if (!hasAvailableCapacity()) {
             throw new IllegalStateException(
-                    "quota has no available capacity"
-            );
+                    "quota has no available capacity");
         }
 
         consumedCapacity++;
@@ -91,15 +114,12 @@ public class Quota {
     public void updateCapacity(long newCapacity) {
         if (newCapacity <= 0) {
             throw new IllegalArgumentException(
-                    "capacity must be greater than zero"
-            );
+                    "capacity must be greater than zero");
         }
 
         this.capacity = newCapacity;
         this.availableCapacity = Math.max(
-                0,
-                newCapacity - consumedCapacity
-        );
+                0, newCapacity - consumedCapacity);
     }
 
     /**
@@ -112,7 +132,8 @@ public class Quota {
 
         consumedCapacity = Math.max(0, consumedCapacity - tokens);
         availableCapacity = Math.max(0, capacity - consumedCapacity);
-        lastRefilledAt = Objects.requireNonNull(refilledAt, "refilledAt must not be null");
+        lastRefilledAt = Objects.requireNonNull(
+                refilledAt, "refilledAt must not be null");
     }
 
     /**
@@ -123,15 +144,13 @@ public class Quota {
         this.availableCapacity = capacity;
 
         this.windowStartedAt = Objects.requireNonNull(
-                windowStartedAt, "windowStartedAt must not be null"
-        );
+                windowStartedAt, "windowStartedAt must not be null");
     }
 
     public void updateRefillRate(long newRefillRate, Instant updatedAt) {
         if (newRefillRate <= 0) {
             throw new IllegalArgumentException(
-                    "refillRate must be greater than zero"
-            );
+                    "refillRate must be greater than zero");
         }
 
         Objects.requireNonNull(updatedAt, "updatedAt must not be null");
@@ -143,16 +162,14 @@ public class Quota {
     public void transitionRefillRate(long newRefillRate, Instant updatedAt) {
         if (newRefillRate <= 0) {
             throw new IllegalArgumentException(
-                    "refillRate must be greater than zero"
-            );
+                    "refillRate must be greater than zero");
         }
 
         Objects.requireNonNull(updatedAt, "updatedAt must not be null");
 
         if (updatedAt.isBefore(lastRefilledAt)) {
             throw new IllegalArgumentException(
-                    "updatedAt must not be before lastRefilledAt"
-            );
+                    "updatedAt must not be before lastRefilledAt");
         }
 
         long elapsedSeconds =
@@ -162,9 +179,9 @@ public class Quota {
             long tokensToAdd;
 
             try {
-                tokensToAdd = Math.multiplyExact(elapsedSeconds, appliedRefillRate);
-            }
-            catch (ArithmeticException exception) {
+                tokensToAdd = Math.multiplyExact(
+                        elapsedSeconds, appliedRefillRate);
+            } catch (ArithmeticException exception) {
                 tokensToAdd = Long.MAX_VALUE;
             }
 
@@ -179,20 +196,22 @@ public class Quota {
         return Objects.equals(appliedWindowDuration, windowDuration);
     }
 
-    public void updateWindowDuration(Duration newWindowDuration, Instant updatedAt) {
-        Objects.requireNonNull(newWindowDuration, "windowDuration must not be null");
+    public void updateWindowDuration(
+            Duration newWindowDuration,
+            Instant updatedAt) {
+
+        Objects.requireNonNull(
+                newWindowDuration, "windowDuration must not be null");
         Objects.requireNonNull(updatedAt, "updatedAt must not be null");
 
         if (newWindowDuration.isZero() || newWindowDuration.isNegative()) {
             throw new IllegalArgumentException(
-                    "windowDuration must be greater than zero"
-            );
+                    "windowDuration must be greater than zero");
         }
 
         if (updatedAt.isBefore(windowStartedAt)) {
             throw new IllegalArgumentException(
-                    "updatedAt must not be before windowStartedAt"
-            );
+                    "updatedAt must not be before windowStartedAt");
         }
 
         this.appliedWindowDuration = newWindowDuration;

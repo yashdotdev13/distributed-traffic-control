@@ -126,3 +126,4 @@ class RedisKeyPropertiesValidationTest {
         assertThrows(IllegalArgumentException.class, () -> builder.leaseKey("   "));
     }
 }
+

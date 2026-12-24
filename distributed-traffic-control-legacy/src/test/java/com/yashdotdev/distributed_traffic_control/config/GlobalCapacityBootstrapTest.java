@@ -83,3 +83,4 @@ class GlobalCapacityBootstrapTest {
                 () -> new GlobalCapacityBootstrap(coordinator, policy, 3, -1));
     }
 }
+

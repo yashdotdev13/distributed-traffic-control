@@ -1,9 +1,5 @@
 package com.yashdotdev.distributed_traffic_control.quota;
 
-
-import lombok.Getter;
-
-@Getter
 public class QuotaConsumptionResult {
 
     private final boolean consumed;
@@ -12,5 +8,13 @@ public class QuotaConsumptionResult {
     public QuotaConsumptionResult(boolean consumed, long remainingCapacity) {
         this.consumed = consumed;
         this.remainingCapacity = remainingCapacity;
+    }
+
+    public boolean isConsumed() {
+        return consumed;
+    }
+
+    public long getRemainingCapacity() {
+        return remainingCapacity;
     }
 }

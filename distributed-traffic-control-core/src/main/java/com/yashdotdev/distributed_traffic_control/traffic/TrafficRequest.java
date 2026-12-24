@@ -1,21 +1,14 @@
 package com.yashdotdev.distributed_traffic_control.traffic;
 
-import lombok.Getter;
-
 import java.time.Instant;
 import java.util.Objects;
 
-@Getter
 public class TrafficRequest {
 
     private final String requestId;
-
     private final TrafficSubject subject;
-
     private final String tenantId;
-
     private final String resource;
-
     private final Instant requestedAt;
 
     // Backward-compatible constructor
@@ -33,6 +26,7 @@ public class TrafficRequest {
             String tenantId,
             String resource,
             Instant requestedAt) {
+
         this.requestId = Objects.requireNonNull(
                 requestId, "requestId must not be null");
         this.subject = Objects.requireNonNull(
@@ -48,5 +42,25 @@ public class TrafficRequest {
                 resource, "resource must not be null");
         this.requestedAt = Objects.requireNonNull(
                 requestedAt, "requestedAt must not be null");
+    }
+
+    public String getRequestId() {
+        return requestId;
+    }
+
+    public TrafficSubject getSubject() {
+        return subject;
+    }
+
+    public String getTenantId() {
+        return tenantId;
+    }
+
+    public String getResource() {
+        return resource;
+    }
+
+    public Instant getRequestedAt() {
+        return requestedAt;
     }
 }

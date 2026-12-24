@@ -7,10 +7,10 @@ import com.yashdotdev.distributed_traffic_control.allocation.CapacityAllocator;
 import com.yashdotdev.distributed_traffic_control.allocation.InMemoryCapacityAllocator;
 import com.yashdotdev.distributed_traffic_control.allocation.InMemoryTrafficControlAlgorithmResolver;
 import com.yashdotdev.distributed_traffic_control.allocation.TrafficControlAlgorithmResolver;
-import com.yashdotdev.distributed_traffic_control.lease.DistributedTokenBucket;
 import com.yashdotdev.distributed_traffic_control.lease.InMemoryLeaseStore;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseStore;
+import com.yashdotdev.distributed_traffic_control.lease.TokenBucketCoordinator;
 import com.yashdotdev.distributed_traffic_control.monitoring.TrafficControlMetrics;
 import com.yashdotdev.distributed_traffic_control.policy.*;
 import com.yashdotdev.distributed_traffic_control.quota.InMemoryQuotaCoordinator;
@@ -108,7 +108,7 @@ public class TrafficControlConfiguration {
             CapacityAllocator capacityAllocator,
             TrafficControlMetrics trafficControlMetrics,
             ObservationRegistry observationRegistry,
-            DistributedTokenBucket distributedTokenBucket,
+            TokenBucketCoordinator tokenBucketCoordinator,
             FailureHandlingProperties failureHandlingProperties) {
 
         return new TrafficDecisionEngine(
@@ -117,7 +117,7 @@ public class TrafficControlConfiguration {
                 capacityAllocator,
                 trafficControlMetrics,
                 observationRegistry,
-                distributedTokenBucket,
+                tokenBucketCoordinator,
                 failureHandlingProperties.getRedisStrategy());
     }
 

@@ -1,10 +1,10 @@
 package com.yashdotdev.distributed_traffic_control.traffic;
 
 import com.yashdotdev.distributed_traffic_control.allocation.CapacityAllocator;
-import com.yashdotdev.distributed_traffic_control.lease.DistributedTokenBucket;
 import com.yashdotdev.distributed_traffic_control.lease.GlobalCapacityKey;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseConsumptionResult;
 import com.yashdotdev.distributed_traffic_control.lease.QuotaLease;
+import com.yashdotdev.distributed_traffic_control.lease.TokenBucketCoordinator;
 import com.yashdotdev.distributed_traffic_control.monitoring.TrafficControlMetrics;
 import com.yashdotdev.distributed_traffic_control.policy.PolicyProvider;
 import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
@@ -27,7 +27,7 @@ public class TrafficDecisionEngine {
     private final CapacityAllocator capacityAllocator;
     private final TrafficControlMetrics metrics;
     private final ObservationRegistry observationRegistry;
-    private final DistributedTokenBucket distributedTokenBucket;
+    private final TokenBucketCoordinator tokenBucketCoordinator;
     private final RedisFailureStrategy redisFailureStrategy;
 
     public TrafficDecisionEngine(
@@ -63,14 +63,14 @@ public class TrafficDecisionEngine {
             CapacityAllocator capacityAllocator,
             TrafficControlMetrics metrics,
             ObservationRegistry observationRegistry,
-            DistributedTokenBucket distributedTokenBucket) {
+            TokenBucketCoordinator tokenBucketCoordinator) {
         this(
                 policyProvider,
                 quotaCoordinator,
                 capacityAllocator,
                 metrics,
                 observationRegistry,
-                distributedTokenBucket,
+                tokenBucketCoordinator,
                 RedisFailureStrategy.FAIL_CLOSED);
     }
 
@@ -80,7 +80,7 @@ public class TrafficDecisionEngine {
             CapacityAllocator capacityAllocator,
             TrafficControlMetrics metrics,
             ObservationRegistry observationRegistry,
-            DistributedTokenBucket distributedTokenBucket,
+            TokenBucketCoordinator tokenBucketCoordinator,
             RedisFailureStrategy redisFailureStrategy) {
 
         this.policyProvider = policyProvider;
@@ -88,7 +88,7 @@ public class TrafficDecisionEngine {
         this.capacityAllocator = capacityAllocator;
         this.metrics = metrics;
         this.observationRegistry = observationRegistry;
-        this.distributedTokenBucket = distributedTokenBucket;
+        this.tokenBucketCoordinator = tokenBucketCoordinator;
         this.redisFailureStrategy = redisFailureStrategy;
     }
 
@@ -186,9 +186,9 @@ public class TrafficDecisionEngine {
 
         if (trafficPolicy.getType() == TrafficPolicyType.TOKEN_BUCKET) {
 
-            if (distributedTokenBucket == null) {
+            if (tokenBucketCoordinator == null) {
                 throw new IllegalStateException(
-                        "Distributed token bucket is required for TOKEN_BUCKET policies");
+                        "Token bucket coordinator is required for TOKEN_BUCKET policies");
             }
 
             GlobalCapacityKey capacityKey = new GlobalCapacityKey(
@@ -197,7 +197,7 @@ public class TrafficDecisionEngine {
 
             long remainingCapacity = observe(
                     "traffic.token-bucket.consume",
-                    () -> distributedTokenBucket.tryConsume(
+                    () -> tokenBucketCoordinator.tryConsume(
                             capacityKey,
                             trafficPolicy.getCapacity(),
                             trafficPolicy.getRefillRate(),

@@ -147,3 +147,4 @@ class InMemoryLeaseStoreTest {
         return new QuotaLease("lease-1", quotaKey, "node-1", 10, Instant.parse("2026-08-28T10:00:00Z"), Instant.parse("2026-08-28T10:01:00Z"));
     }
 }
+

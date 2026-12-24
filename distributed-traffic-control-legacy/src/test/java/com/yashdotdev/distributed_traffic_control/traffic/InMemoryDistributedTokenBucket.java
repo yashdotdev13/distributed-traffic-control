@@ -1,6 +1,6 @@
 package com.yashdotdev.distributed_traffic_control.traffic;
 
-import com.yashdotdev.distributed_traffic_control.lease.DistributedTokenBucket;
+import com.yashdotdev.distributed_traffic_control.lease.TokenBucketCoordinator;
 import com.yashdotdev.distributed_traffic_control.lease.GlobalCapacityKey;
 
 import java.time.Clock;
@@ -10,7 +10,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-final class InMemoryDistributedTokenBucket implements DistributedTokenBucket {
+final class InMemoryTokenBucketCoordinator implements TokenBucketCoordinator {
 
     private static final class Bucket {
         private double tokens;
@@ -25,11 +25,11 @@ final class InMemoryDistributedTokenBucket implements DistributedTokenBucket {
     private final Map<GlobalCapacityKey, Bucket> buckets = new HashMap<>();
     private final Clock clock;
 
-    InMemoryDistributedTokenBucket() {
+    InMemoryTokenBucketCoordinator() {
         this(Clock.systemUTC());
     }
 
-    InMemoryDistributedTokenBucket(Clock clock) {
+    InMemoryTokenBucketCoordinator(Clock clock) {
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
@@ -78,3 +78,4 @@ final class InMemoryDistributedTokenBucket implements DistributedTokenBucket {
         return (long) Math.floor(bucket.tokens);
     }
 }
+
