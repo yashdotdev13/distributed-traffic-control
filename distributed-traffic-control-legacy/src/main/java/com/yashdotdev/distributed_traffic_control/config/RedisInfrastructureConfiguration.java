@@ -26,7 +26,7 @@ public class RedisInfrastructureConfiguration {
     @Bean
     @ConditionalOnMissingBean(RedisKeyBuilder.class)
     public RedisKeyBuilder redisKeyBuilder(RedisKeyProperties properties) {
-        return new RedisKeyBuilder(properties);
+        return new RedisKeyBuilder(properties.getKeyNamespace());
     }
 
     @Bean

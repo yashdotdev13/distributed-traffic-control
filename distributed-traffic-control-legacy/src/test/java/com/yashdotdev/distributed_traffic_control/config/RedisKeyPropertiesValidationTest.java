@@ -85,7 +85,7 @@ class RedisKeyPropertiesValidationTest {
 
     @Test
     void shouldBuildExpectedKeysWithDefaultNamespace() {
-        RedisKeyBuilder builder = new RedisKeyBuilder(new RedisKeyProperties());
+        RedisKeyBuilder builder = new RedisKeyBuilder("traffic-control");
         GlobalCapacityKey capacityKey = new GlobalCapacityKey("policy-1", "/api/orders");
 
         assertEquals("traffic-control:quota:policy-1:/api/orders", builder.globalCapacityKey(capacityKey));
@@ -111,11 +111,6 @@ class RedisKeyPropertiesValidationTest {
         assertThrows(IllegalArgumentException.class, () -> new RedisKeyBuilder(""));
         assertThrows(IllegalArgumentException.class, () -> new RedisKeyBuilder("   "));
         assertThrows(IllegalArgumentException.class, () -> new RedisKeyBuilder("invalid:"));
-
-        assertThrows(IllegalArgumentException.class, () -> new RedisKeyBuilder((RedisKeyProperties) null));
-        assertThrows(IllegalArgumentException.class, () -> new RedisKeyBuilder(new RedisKeyProperties(null)));
-        assertThrows(IllegalArgumentException.class, () -> new RedisKeyBuilder(new RedisKeyProperties("")));
-        assertThrows(IllegalArgumentException.class, () -> new RedisKeyBuilder(new RedisKeyProperties("ends-with-colon:")));
 
         RedisKeyBuilder builder = new RedisKeyBuilder("test-ns");
         assertThrows(NullPointerException.class, () -> builder.globalCapacityKey(null));

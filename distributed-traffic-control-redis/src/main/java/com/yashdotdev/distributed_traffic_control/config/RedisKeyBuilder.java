@@ -20,19 +20,6 @@ public class RedisKeyBuilder {
         this.namespace = namespace;
     }
 
-    public RedisKeyBuilder(RedisKeyProperties properties) {
-        if (properties == null) {
-            throw new IllegalArgumentException("properties must not be null");
-        }
-        String ns = properties.getKeyNamespace();
-        if (ns == null || ns.isBlank() || ns.endsWith(":")) {
-            throw new IllegalArgumentException(
-                    "Redis key namespace must not be null or blank and must not end with ':'"
-            );
-        }
-        this.namespace = ns;
-    }
-
     public String getNamespace() {
         return namespace;
     }
@@ -45,10 +32,7 @@ public class RedisKeyBuilder {
         return namespace + ":policies:resource:" + encode(resource);
     }
 
-    public String subjectPolicyKey(
-            TrafficSubject subject,
-            String resource) {
-
+    public String subjectPolicyKey(TrafficSubject subject, String resource) {
         Objects.requireNonNull(subject, "subject must not be null");
 
         return namespace + ":policies:subject:"
@@ -101,9 +85,7 @@ public class RedisKeyBuilder {
 
     public String tenantPolicyKey(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalArgumentException(
-                    "tenantId must not be null or blank"
-            );
+            throw new IllegalArgumentException("tenantId must not be null or blank");
         }
 
         return namespace + ":policies:tenant:" + encode(tenantId);
@@ -111,9 +93,7 @@ public class RedisKeyBuilder {
 
     public String userPolicyKey(String userId) {
         if (userId == null || userId.isBlank()) {
-            throw new IllegalArgumentException(
-                    "userId must not be null or blank"
-            );
+            throw new IllegalArgumentException("userId must not be null or blank");
         }
 
         return namespace + ":policies:user:" + encode(userId);
@@ -121,9 +101,7 @@ public class RedisKeyBuilder {
 
     public String scopedResourcePolicyKey(String resourceId) {
         if (resourceId == null || resourceId.isBlank()) {
-            throw new IllegalArgumentException(
-                    "resourceId must not be null or blank"
-            );
+            throw new IllegalArgumentException("resourceId must not be null or blank");
         }
 
         return namespace + ":policies:scoped-resource:" + encode(resourceId);
