@@ -1,6 +1,5 @@
 package com.yashdotdev.distributed_traffic_control.config;
 
-import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.lease.RedisLeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.policy.PolicyChangeListener;
 import com.yashdotdev.distributed_traffic_control.policy.PolicyChangePublisher;
@@ -8,55 +7,60 @@ import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyCacheInvalid
 import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyChangePublisher;
 import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyChangeSubscriber;
 import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyStore;
-import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
+
+import io.micrometer.observation.ObservationRegistry;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.AutoConfigureBefore;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+
 import tools.jackson.databind.json.JsonMapper;
 
-import io.micrometer.observation.ObservationRegistry;
+import java.time.Clock;
 
-@Configuration
-public class RedisInfrastructureConfiguration {
+@AutoConfiguration
+@AutoConfigureBefore(CoreTrafficControlAutoConfiguration.class)
+@ConditionalOnClass(StringRedisTemplate.class)
+@EnableConfigurationProperties({
+        RedisKeyProperties.class,
+        FailureHandlingProperties.class
+})
+public class RedisTrafficControlAutoConfiguration {
 
     @Bean
-    @ConditionalOnMissingBean(RedisKeyBuilder.class)
+    @ConditionalOnMissingBean
     public RedisKeyBuilder redisKeyBuilder(RedisKeyProperties properties) {
         return new RedisKeyBuilder(properties.getKeyNamespace());
     }
 
     @Bean
-    @ConditionalOnMissingBean(RedisPolicyStore.class)
-    public RedisPolicyStore policyStore(
+    @ConditionalOnMissingBean(RedisLeaseCoordinator.class)
+    public RedisLeaseCoordinator redisLeaseCoordinator(
             StringRedisTemplate redisTemplate,
-            TrafficPolicy defaultTrafficPolicy,
-            RedisKeyBuilder redisKeyBuilder) {
+            RedisKeyBuilder redisKeyBuilder,
+            Clock clock,
+            ObjectProvider<ObservationRegistry> observationRegistryProvider) {
 
-        RedisPolicyStore policyStore = new RedisPolicyStore(
-                redisTemplate,
-                redisKeyBuilder);
-
-        policyStore.initializeDefaultPolicy(defaultTrafficPolicy);
-
-        return policyStore;
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(LeaseCoordinator.class)
-    public LeaseCoordinator leaseCoordinator(
-            StringRedisTemplate redisTemplate,
-            java.time.Clock clock,
-            ObservationRegistry observationRegistry,
-            RedisKeyBuilder redisKeyBuilder) {
         return new RedisLeaseCoordinator(
                 redisTemplate,
                 redisKeyBuilder,
                 clock,
-                observationRegistry);
+                observationRegistryProvider.getIfAvailable());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(RedisPolicyStore.class)
+    public RedisPolicyStore redisPolicyStore(
+            StringRedisTemplate redisTemplate,
+            RedisKeyBuilder redisKeyBuilder) {
+        return new RedisPolicyStore(redisTemplate, redisKeyBuilder);
     }
 
     @Bean
@@ -72,6 +76,24 @@ public class RedisInfrastructureConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(PolicyChangeListener.class)
+    public PolicyChangeListener policyChangeListener(
+            RedisPolicyStore policyStore) {
+        return new RedisPolicyCacheInvalidationListener(policyStore);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public RedisPolicyChangeSubscriber redisPolicyChangeSubscriber(
+            JsonMapper jsonMapper,
+            PolicyChangeListener policyChangeListener) {
+        return new RedisPolicyChangeSubscriber(
+                jsonMapper,
+                policyChangeListener);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public RedisMessageListenerContainer redisMessageListenerContainer(
             RedisConnectionFactory connectionFactory,
             RedisKeyBuilder redisKeyBuilder,
@@ -86,19 +108,5 @@ public class RedisInfrastructureConfiguration {
                 new ChannelTopic(redisKeyBuilder.policyChangesChannel()));
 
         return container;
-    }
-
-    @Bean
-    public PolicyChangeListener policyChangeListener(RedisPolicyStore policyStore) {
-        return new RedisPolicyCacheInvalidationListener(policyStore);
-    }
-
-    @Bean
-    public RedisPolicyChangeSubscriber redisPolicyChangeSubscriber(
-            JsonMapper jsonMapper,
-            PolicyChangeListener policyChangeListener) {
-        return new RedisPolicyChangeSubscriber(
-                jsonMapper,
-                policyChangeListener);
     }
 }

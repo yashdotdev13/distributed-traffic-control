@@ -1,0 +1,2 @@
+com.yashdotdev.distributed_traffic_control.config.CoreTrafficControlAutoConfiguration
+com.yashdotdev.distributed_traffic_control.allocation.AllocationStrategyConfiguration

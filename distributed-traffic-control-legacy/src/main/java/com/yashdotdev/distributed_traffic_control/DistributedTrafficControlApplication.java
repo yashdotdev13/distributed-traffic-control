@@ -9,5 +9,4 @@ public class DistributedTrafficControlApplication {
 	public static void main(String[] args) {
 		SpringApplication.run(DistributedTrafficControlApplication.class, args);
 	}
-
 }
