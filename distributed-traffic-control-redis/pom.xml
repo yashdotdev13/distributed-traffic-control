@@ -13,5 +13,29 @@
     </parent>
 
     <artifactId>distributed-traffic-control-redis</artifactId>
+    <name>Distributed Traffic Control - Redis</name>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.yashdotdev</groupId>
+            <artifactId>distributed-traffic-control-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.data</groupId>
+            <artifactId>spring-data-redis</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-observation</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+    </dependencies>
 
 </project>
