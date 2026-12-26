@@ -1,12 +1,6 @@
 package com.yashdotdev.distributed_traffic_control.config;
 
-import com.yashdotdev.distributed_traffic_control.allocation.AllocationProperties;
-import com.yashdotdev.distributed_traffic_control.allocation.AllocationStrategy;
-import com.yashdotdev.distributed_traffic_control.allocation.AllocationStrategyConfiguration;
-import com.yashdotdev.distributed_traffic_control.allocation.CapacityAllocator;
-import com.yashdotdev.distributed_traffic_control.allocation.InMemoryCapacityAllocator;
-import com.yashdotdev.distributed_traffic_control.allocation.InMemoryTrafficControlAlgorithmResolver;
-import com.yashdotdev.distributed_traffic_control.allocation.TrafficControlAlgorithmResolver;
+import com.yashdotdev.distributed_traffic_control.allocation.*;
 import com.yashdotdev.distributed_traffic_control.lease.InMemoryLeaseStore;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseStore;
@@ -21,8 +15,10 @@ import com.yashdotdev.distributed_traffic_control.traffic.TrafficDecisionEngine;
 import com.yashdotdev.distributed_traffic_control.traffic.algorithm.FixedWindowTrafficControlAlgorithm;
 import com.yashdotdev.distributed_traffic_control.traffic.algorithm.SlidingWindowTrafficControlAlgorithm;
 import com.yashdotdev.distributed_traffic_control.traffic.algorithm.TokenBucketTrafficControlAlgorithm;
+
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
+
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -35,13 +31,9 @@ import java.util.Map;
 @Configuration
 @Import({
         AllocationStrategyConfiguration.class,
-        RedisInfrastructureConfiguration.class,
         BootstrapConfiguration.class
 })
-@EnableConfigurationProperties({
-        RedisKeyProperties.class,
-        FailureHandlingProperties.class
-})
+@EnableConfigurationProperties(FailureHandlingProperties.class)
 public class TrafficControlConfiguration {
 
     @Bean
@@ -50,22 +42,11 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
-    public TrafficPolicy defaultTrafficPolicy(Clock clock) {
-        return new TrafficPolicy(
-                "default-policy",
-                "Default Traffic Policy",
-                TrafficPolicyType.TOKEN_BUCKET,
-                PolicyStatus.ACTIVE,
-                100,
-                10,
-                clock.instant());
-    }
-
-    @Bean
     @ConditionalOnMissingBean(PolicyManagementService.class)
     public PolicyManagementService policyManagementService(
             PolicyStore policyStore,
             PolicyChangePublisher policyChangePublisher) {
+
         return new DefaultPolicyManagementService(
                 policyStore,
                 policyChangePublisher);
@@ -76,6 +57,7 @@ public class TrafficControlConfiguration {
     public QuotaCoordinator quotaCoordinator(
             Clock clock,
             TrafficControlAlgorithmResolver algorithmResolver) {
+
         return new InMemoryQuotaCoordinator(clock, algorithmResolver);
     }
 
@@ -124,32 +106,53 @@ public class TrafficControlConfiguration {
     }
 
     @Bean
+    public TrafficPolicy defaultTrafficPolicy(Clock clock) {
+        return new TrafficPolicy(
+                "default-policy",
+                "Default Traffic Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                clock.instant());
+    }
+
+    @Bean
     @ConditionalOnMissingBean(TrafficControlService.class)
     public TrafficControlService trafficControlService(
             TrafficDecisionEngine trafficDecisionEngine) {
+
         return new DefaultTrafficControlService(trafficDecisionEngine);
     }
 
     @Bean
-    public TrafficControlMetrics trafficControlMetrics(MeterRegistry meterRegistry) {
+    public TrafficControlMetrics trafficControlMetrics(
+            MeterRegistry meterRegistry) {
+
         return new TrafficControlMetrics(meterRegistry);
     }
 
     @Bean
     @ConditionalOnMissingBean(TokenBucketTrafficControlAlgorithm.class)
-    public TokenBucketTrafficControlAlgorithm tokenBucketTrafficControlAlgorithm(Clock clock) {
+    public TokenBucketTrafficControlAlgorithm tokenBucketTrafficControlAlgorithm(
+            Clock clock) {
+
         return new TokenBucketTrafficControlAlgorithm(clock);
     }
 
     @Bean
     @ConditionalOnMissingBean(FixedWindowTrafficControlAlgorithm.class)
-    public FixedWindowTrafficControlAlgorithm fixedWindowTrafficControlAlgorithm(Clock clock) {
+    public FixedWindowTrafficControlAlgorithm fixedWindowTrafficControlAlgorithm(
+            Clock clock) {
+
         return new FixedWindowTrafficControlAlgorithm(clock);
     }
 
     @Bean
     @ConditionalOnMissingBean(SlidingWindowTrafficControlAlgorithm.class)
-    public SlidingWindowTrafficControlAlgorithm slidingWindowTrafficControlAlgorithm(Clock clock) {
+    public SlidingWindowTrafficControlAlgorithm slidingWindowTrafficControlAlgorithm(
+            Clock clock) {
+
         return new SlidingWindowTrafficControlAlgorithm(clock);
     }
 

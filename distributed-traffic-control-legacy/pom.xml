@@ -97,6 +97,18 @@
             <artifactId>distributed-traffic-control-redis</artifactId>
             <version>${project.version}</version>
         </dependency>
+
+        <dependency>
+            <groupId>com.yashdotdev</groupId>
+            <artifactId>distributed-traffic-control-spring-boot-autoconfigure</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>com.yashdotdev</groupId>
+            <artifactId>distributed-traffic-control-spring-boot-autoconfigure-redis</artifactId>
+            <version>${project.version}</version>
+        </dependency>
     </dependencies>
 
     <build>
