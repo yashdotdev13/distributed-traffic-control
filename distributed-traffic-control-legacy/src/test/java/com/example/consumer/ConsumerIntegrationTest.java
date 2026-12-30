@@ -5,6 +5,7 @@ import com.yashdotdev.distributed_traffic_control.config.RedisConnectionConfigur
 import com.yashdotdev.distributed_traffic_control.config.TrafficControlAutoConfiguration;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.policy.PolicyProvider;
+import com.yashdotdev.distributed_traffic_control.policy.PolicyStore;
 import com.yashdotdev.distributed_traffic_control.policy.PolicyStatus;
 import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
 import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicyType;
@@ -189,10 +190,12 @@ class ConsumerIntegrationTest {
         @Bean
         GlobalCapacityBootstrap customGlobalCapacityBootstrap(
                 LeaseCoordinator leaseCoordinator,
+                PolicyStore policyStore,
                 TrafficPolicy defaultTrafficPolicy) {
 
             return new GlobalCapacityBootstrap(
                     leaseCoordinator,
+                    policyStore,
                     defaultTrafficPolicy,
                     3,
                     500
