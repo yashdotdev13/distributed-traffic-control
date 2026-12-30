@@ -1,5 +1,7 @@
 # How Distributed Traffic Control Works: Redis, Leases, and Global Capacity Coordination
 
+> **Historical architecture note:** This article describes the earlier standalone, multi-gateway application design. It is retained as engineering background and does not describe the v2.0.0 library integration model or promise that the illustrated gateway deployment is part of the current starter artifacts.
+
 ## 1. The Problem: Rate Limiting in Distributed Systems
 
 Rate limiting becomes more complicated when an application runs across multiple instances.
