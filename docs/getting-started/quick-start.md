@@ -82,7 +82,7 @@ The complete runnable example is in:
 
 `examples/spring-boot-autoconfiguration-consumer`
 
-Its [README](../../examples/spring-boot-autoconfiguration-consumer/README.md) documents the consumer setup, endpoint, and auto-configuration flow.
+See the `README.md` in that directory for the consumer setup, endpoint, and auto-configuration flow.
 
 ## 7. Stop the example
 
