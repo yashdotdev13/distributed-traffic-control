@@ -22,6 +22,16 @@ public interface PolicyStore {
 
     Optional<TrafficPolicy> findDefaultPolicy();
 
+    /**
+     * Initializes the default policy only when one does not already exist.
+     * Persistent stores should override this with an atomic implementation.
+     */
+    default void initializeDefaultPolicy(TrafficPolicy policy) {
+        if (findDefaultPolicy().isEmpty()) {
+            setDefaultPolicy(policy);
+        }
+    }
+
     void registerPolicy(PolicyScope scope, TrafficPolicy policy);
 
     Optional<TrafficPolicy> findPolicy(PolicyScope scope);
