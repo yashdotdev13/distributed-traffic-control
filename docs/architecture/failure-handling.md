@@ -1,436 +1,138 @@
 # Failure Handling
 
-Distributed Traffic Control runs across multiple gateway instances and uses Redis to coordinate shared capacity. Failures can occur at different layers: an individual gateway, Redis, a lease operation, or application startup.
+The library supports local in-memory and Redis-backed coordination. Failure behavior depends on which implementation is configured and which operation is being performed.
 
-This document describes the failure-handling mechanisms implemented in the application and the recovery behavior validated during deployment.
+This guide describes behavior implemented by the v2 modules. It does not assume that a consuming application has a load balancer, Actuator, retry framework, or a particular deployment platform.
 
-## 1. Failure-handling objectives
+## 1. Failure-handling principles
 
-The architecture addresses several failure scenarios:
+- Local in-memory state belongs to one application process. It is not shared between replicas and is lost when that process stops.
+- Redis-backed coordination requires a working Redis connection for distributed lease and token-bucket operations.
+- A normal capacity rejection is different from an infrastructure error. An unavailable or exhausted capacity result should not be treated as proof that Redis is healthy.
+- The library provides traffic-control decisions and coordination primitives. The consuming application decides how to map those outcomes and infrastructure errors to HTTP responses.
 
-- Gateway instance becomes unavailable.
-- Redis becomes unavailable.
-- Lease acquisition or consumption fails.
-- A lease expires before it can be consumed.
-- Global capacity registration fails during startup.
-- An application shuts down while holding active leases.
+## 2. Local in-memory coordination
 
-The system separates local request enforcement from distributed capacity coordination. This allows some request decisions to remain local while distributed operations continue to depend on Redis.
+The base starter configures in-memory implementations when the application has not supplied matching beans.
 
-## 2. Failure-handling overview
+The in-memory lease coordinator keeps available capacity and active leases in process-local maps. The in-memory quota and token-bucket coordinators also keep their state in the application process.
 
-```mermaid
-flowchart TD
-    A[Failure detected] --> B{Failure type}
+Consequences:
 
-    B -->|Gateway failure| C[Load balancer removes unhealthy gateway]
-    C --> D[Remaining healthy gateways serve traffic]
+- Multiple application replicas do not share one global capacity pool when using only in-memory coordination.
+- Restarting an instance loses its in-memory quota, lease, and token-bucket state.
+- A process crash cannot run application-level cleanup. Any state held only by that process disappears with it.
 
-    B -->|Redis operation failure| E[Redis operation reports failure]
-    E --> F[Request or startup operation fails]
-    F --> G[Investigate Redis connectivity and availability]
+Use the Redis starter when multiple application instances must coordinate against shared capacity or shared token-bucket state.
 
-    B -->|Lease expired| H[Allocator discards stale local lease]
-    H --> I[Coordinator attempts release]
-    I --> J[Later acquisition reclaims expired capacity]
+## 3. Redis unavailability
 
-    B -->|Startup registration failure| K[Retry capacity registration]
-    K --> L{Attempts exhausted?}
-    L -->|No| K
-    L -->|Yes| M[Application startup fails]
+The Redis module uses Spring Data Redis through `StringRedisTemplate`. Redis is required for Redis-backed operations such as:
 
-    B -->|Graceful shutdown| N[Release locally tracked leases]
+- Distributed lease acquisition, consumption, renewal, release, and expired-lease recovery.
+- Redis-backed token-bucket consumption.
+- Redis policy reads and writes.
+- Publishing and receiving policy-change notifications.
+
+If Redis is unavailable, operations that need Redis can fail with an exception from the Redis client or the operation. The library does not transparently replace a failed Redis-backed coordinator with independent per-instance coordination. Such a fallback could allow separate instances to allocate the same shared capacity independently.
+
+A local in-memory algorithm may still be available in an application, but that does not mean Redis-backed global coordination can continue. Treat the failure according to the operation that failed.
+
+### Recovery checklist
+
+1. Check Redis availability and connectivity from the application environment.
+2. Check application logs for the failing Redis operation and its underlying exception.
+3. Verify that the Redis connection configuration and credentials are correct.
+4. After connectivity is restored, verify that the application can perform the required Redis operations.
+5. Re-test traffic evaluation and policy access before considering the incident resolved.
+
+Redis replication, failover, persistence, and backup recovery are responsibilities of the Redis deployment. The library does not itself provide Redis high availability.
+
+## 4. Failure strategy property
+
+The Redis auto-configuration exposes the property:
+
+```properties
+traffic-control.failure-handling.redis-strategy=FAIL_CLOSED
 ```
 
-## 3. Gateway instance failure
+The declared values are `FAIL_OPEN` and `FAIL_CLOSED`; the configured default is `FAIL_CLOSED`.
 
-A gateway instance can become unavailable because of:
+**Important implementation limitation:** the current v2 Redis auto-configuration binds this property, but the Redis coordinator and traffic-decision path do not currently use it to implement an automatic fail-open or fail-closed fallback when a Redis operation throws. Do not rely on changing this property to convert Redis exceptions into a traffic decision. Handle infrastructure exceptions explicitly in the consuming application until runtime strategy handling is implemented.
 
-- Process termination.
-- Container failure.
-- Machine failure.
-- Deployment or restart.
-- Application health-check failure.
+## 5. Lease acquisition and consumption
 
-The architecture uses multiple gateway instances that share Redis-backed coordination.
+Redis lease operations use Lua scripts to perform related state changes atomically on Redis.
 
-When one gateway becomes unavailable, traffic can continue through the remaining healthy instances, provided the load-balancing layer routes requests only to healthy targets.
+### Acquisition
 
-### Failure isolation
+A lease acquisition can return an unsuccessful result when, for example:
 
-Each gateway has its own:
+- The global capacity entry has not been registered.
+- The requested capacity or lease duration is invalid.
+- The available capacity is insufficient.
 
-- Spring Boot application process.
-- Local quota state.
-- In-memory lease store.
-- Gateway node identifier.
+An unsuccessful acquisition is not the same as a Redis connection or command failure. Redis infrastructure errors can surface as exceptions rather than an ordinary empty acquisition result.
 
-Redis coordinates the shared global capacity and lease state.
+### Consumption
 
-This separation allows healthy gateways to continue processing traffic without depending on the failed gateway's in-memory state.
+The Redis consumption script validates the lease, its owner, its expiry, and its remaining capacity before consuming. Its documented negative results are:
 
-### Gateway failure validation
-
-A controlled gateway failure experiment was performed in the AWS deployment.
-
-The procedure was:
-
-1. Stop `gateway-2`.
-2. Verify that the Application Load Balancer marks the instance unhealthy.
-3. Send traffic through the public ALB endpoint.
-4. Verify that the remaining gateways continue serving requests.
-5. Restart `gateway-2`.
-6. Verify that its application health endpoint returns `UP`.
-7. Confirm that the ALB target group marks all three gateways healthy again.
-
-The observed behavior was:
-
-```text
-Before failure:
-gateway-1  UP
-gateway-2  UP
-gateway-3  UP
-
-During failure:
-gateway-1  UP
-gateway-2  STOPPED
-gateway-3  UP
-
-After recovery:
-gateway-1  UP
-gateway-2  UP
-gateway-3  UP
-```
-
-Ten successive public requests were successfully processed during the AWS failure window.
-
-This validates gateway-level failure isolation and recovery in the tested deployment.
-
-It does not establish that Redis failure is tolerated in the same way.
-
-## 4. Redis unavailability
-
-Redis is a critical dependency for distributed coordination.
-
-The application uses Redis for:
-
-- Global capacity registration.
-- Distributed lease acquisition.
-- Lease consumption.
-- Lease renewal.
-- Lease release.
-- Distributed token-bucket state.
-
-If Redis becomes unavailable, operations requiring Redis cannot complete normally.
-
-### Expected impact
-
-| Operation | Impact when Redis is unavailable |
-|---|---|
-| Local quota evaluation | Can execute using the in-memory quota coordinator |
-| Distributed lease acquisition | Cannot complete normally |
-| Distributed lease consumption | Cannot complete normally |
-| Lease renewal | Cannot complete normally |
-| Lease release | Cannot complete normally |
-| Distributed token-bucket consumption | Cannot complete normally |
-| Global capacity registration | Cannot complete normally |
-
-The local quota path and distributed path are distinct. However, a request that needs distributed capacity still depends on Redis.
-
-### Failure behavior
-
-The Redis coordinator executes commands and Lua scripts through `StringRedisTemplate`.
-
-Redis connection or command failures can surface as runtime exceptions from the underlying Redis operations.
-
-The inspected implementation does not provide a general Redis-outage fallback that transparently switches distributed lease coordination to independent per-gateway global capacity.
-
-This is intentional from a correctness perspective: allowing each gateway to independently allocate the same shared capacity during a Redis outage could violate the global capacity boundary.
-
-**Important:** Do not interpret local quota availability as proof that the complete traffic-control service can continue making every decision without Redis.
-
-### Recovery considerations
-
-When Redis becomes available again:
-
-1. Verify Redis connectivity.
-2. Verify that the gateway's Redis connection can execute commands.
-3. Check the Redis-backed global capacity and lease state.
-4. Verify gateway readiness.
-5. Resume or verify distributed traffic evaluation.
-
-The application does not document an automatic Redis failover or recovery controller. Recovery depends on Redis infrastructure availability and the behavior of the running application.
-
-## 5. Startup failure and global capacity registration
-
-The application registers initial global capacity through `GlobalCapacityBootstrap`.
-
-This component implements Spring Boot's `ApplicationRunner` interface.
-
-During startup, it registers capacity for:
-
-```text
-Policy:  Default policy
-Resource: /api/orders
-```
-
-If registration throws a `RuntimeException`, the bootstrap component retries the operation.
-
-The retry configuration is:
-
-| Property | Default |
-|---|---:|
-| `allocation.bootstrap.max-attempts` | `5` |
-| `allocation.bootstrap.retry-delay-ms` | `1000` |
-
-### Startup retry flow
-
-```mermaid
-sequenceDiagram
-    participant A as Spring Application
-    participant B as GlobalCapacityBootstrap
-    participant R as RedisLeaseCoordinator
-    participant Redis
-
-    A->>B: ApplicationRunner.run()
-    B->>R: registerCapacity()
-    R->>Redis: Register global capacity
-
-    alt Registration succeeds
-        Redis-->>R: Success
-        R-->>B: Return
-        B-->>A: Startup registration complete
-    else Registration fails
-        Redis-->>R: Error
-        R-->>B: RuntimeException
-        B->>B: Wait retry delay
-        B->>R: Retry registration
-    end
-
-    opt All attempts fail
-        B-->>A: Throw IllegalStateException
-        Note over A: Application startup fails
-    end
-```
-
-If all configured attempts fail, the component throws an `IllegalStateException`.
-
-If the retry thread is interrupted, it restores the interrupt flag and fails startup with an `IllegalStateException`.
-
-This is a bounded startup retry mechanism. It is not a general-purpose retry policy for every Redis operation during application runtime.
-
-## 6. Lease acquisition and consumption failures
-
-Lease operations are coordinated through `LeaseCoordinator`.
-
-The Redis implementation performs distributed state mutations using Lua scripts.
-
-### Lease acquisition failure
-
-A lease may not be acquired when:
-
-- The global capacity key is missing.
-- The requested capacity is invalid.
-- Insufficient global capacity is available.
-- The Redis operation itself fails.
-
-When the coordinator returns an empty result, the allocator does not store a new lease.
-
-The traffic decision engine can then reject the request when no usable capacity is available.
-
-An infrastructure exception from Redis is different from an ordinary unsuccessful acquisition. The inspected code does not convert every Redis exception into an empty lease result.
-
-### Lease consumption failure
-
-The Redis consumption script checks:
-
-- Lease existence.
-- Node ownership.
-- Expiration.
-- Remaining capacity.
-
-The script returns distinct negative result codes for unsuccessful consumption:
-
-| Result code | Meaning |
+| Result | Meaning |
 |---:|---|
 | `-1` | Lease does not exist |
 | `-2` | Lease belongs to another node |
 | `-3` | Lease has expired |
-| `-4` | Lease has no remaining capacity |
+| `-4` | Invalid request or insufficient remaining capacity |
 
-The allocator responds to a failed consumption by removing the local lease entry and attempting to release the distributed lease.
+When consumption fails, the allocator can remove the local lease entry and attempt to release the distributed lease. A release may not recover capacity if the lease has already expired or disappeared.
 
-If the lease has already expired or disappeared, the release operation may not be able to release it. Expiration reclamation provides a recovery path for unused capacity.
+Do not conflate these expected lease-state results with Redis transport or command exceptions.
 
-## 7. Lease expiration and stale state
+## 6. Lease expiration and capacity recovery
 
-A gateway can retain a local lease reference after the corresponding distributed lease is no longer usable.
+A lease has an expiry timestamp. Redis scripts use Redis server time when creating, validating, and renewing leases, so instances use a shared time source for these checks.
 
-The allocator checks whether a locally tracked lease can still be consumed.
+Expired leases are reclaimed during a later acquisition or through the explicit expired-lease recovery operation. The acquisition script checks the expiry registry, returns unused capacity from expired leases to the global pool, and then evaluates the new request.
 
-If the lease is stale:
+This means reclamation is not dependent on the crashed application instance executing a shutdown callback. It also means the documented acquisition path performs reclamation when a later acquisition occurs; do not assume a continuously running background expiration worker.
 
-1. Remove the stale lease entry from the local lease store.
-2. Do not attempt to release the lease when it has already expired.
-3. Request a replacement lease when needed.
+## 7. Policy cache and invalidation
 
-For an active but incompatible lease, the allocator first attempts to release it through the coordinator. If release fails, the existing local entry is retained and replacement allocation is not attempted.
+The Redis policy store maintains a process-local cache with a 30-second time-to-live. Policy writes through the store clear its local cache.
 
-The Redis acquisition script also checks the expiration registry and reclaims expired leases.
+The Redis auto-configuration also wires a Pub/Sub publisher and subscriber. A received policy-change event clears the subscriber instance's local policy cache.
 
-This is important when a gateway crashes before it can release its leases.
+Pub/Sub notifications are transient messages, not a durable event log. If an instance is disconnected when a notification is published, it may not receive that invalidation. The local cache TTL bounds how long an old cached entry can remain before it expires, assuming subsequent reads go through the cache.
 
-### Gateway crash scenario
+For operationally sensitive policy changes, account for this cache behavior and verify that all application instances observe the intended policy.
 
-```mermaid
-sequenceDiagram
-    participant G1 as Gateway 1
-    participant G2 as Gateway 2
-    participant R as Redis
+## 8. Application-level handling
 
-    G1->>R: Acquire lease
-    R-->>G1: Lease allocated
-    Note over G1: Gateway 1 uses part of its lease
+The library does not prescribe one HTTP response for every failure. A consuming application should distinguish at least:
 
-    G1-xG1: Gateway process crashes
+- A traffic decision that is explicitly rejected by policy or capacity.
+- An unsuccessful lease acquisition or consumption result.
+- An infrastructure exception from Redis or another dependency.
 
-    Note over R: Lease remains until expiry
+Choose the HTTP status, response body, logging level, and retry behavior in the application according to its API contract and risk tolerance. Avoid retrying every failure blindly; retries can increase load during a Redis incident and should be bounded and designed for the operation.
 
-    G2->>R: Request another lease
-    R->>R: Find expired leases
-    R->>R: Reclaim unused capacity
-    R-->>G2: Process acquisition
-```
+## 9. Production recommendations
 
-The reclamation is performed during a later acquisition. There is no dedicated background expiration worker in the inspected implementation.
+The following are operational recommendations, not additional guarantees provided by the library:
 
-## 8. Graceful shutdown
+- Use a managed or self-operated Redis topology with an appropriate availability and recovery design.
+- Configure Redis authentication, network access controls, and TLS where supported by the deployment.
+- Set connection and command timeouts appropriate to the application's latency budget.
+- Monitor Redis connectivity, command latency, application errors, lease acquisition failures, and traffic rejection rates.
+- Test Redis interruption and recovery in a controlled environment.
+- Decide explicitly how the application should respond when Redis-backed coordination is unavailable.
+- Validate policy propagation behavior across multiple application instances.
 
-Graceful shutdown is implemented through `CapacityAllocatorShutdownHandler`.
-
-The handler listens for Spring's `ContextClosedEvent` and invokes `CapacityAllocator.releaseAll()`.
-
-The allocator:
-
-- Prevents new allocations after shutdown begins.
-- Rejects consumption attempts after shutdown begins.
-- Iterates over locally tracked leases.
-- Releases leases owned by the current node.
-- Removes locally tracked entries after successful release.
-- Collects failures and reports them as an aggregated exception.
-
-The shutdown handler catches runtime failures and logs them.
-
-If the application terminates unexpectedly and cannot execute graceful shutdown, Redis lease expiration and subsequent reclamation provide the recovery mechanism.
-
-See [Lease Lifecycle](lease-lifecycle.md) and [Graceful Shutdown](../operations/graceful-shutdown.md).
-
-## 9. Health checks and readiness
-
-The application exposes Spring Boot Actuator health endpoints.
-
-The main health endpoint is:
-
-```http
-GET /actuator/health
-```
-
-The configuration enables health probes and includes Redis in the readiness health group:
-
-```properties
-management.endpoint.health.probes.enabled=true
-management.endpoint.health.group.readiness.include=readinessState,redis
-management.endpoint.health.show-details=never
-```
-
-This allows the readiness group to account for both application readiness and Redis health.
-
-The Docker Compose gateway health check uses:
-
-```text
-http://localhost:8081/actuator/health
-```
-
-Redis has a separate Docker health check using:
-
-```bash
-redis-cli ping
-```
-
-The Compose gateway services wait for Redis to become healthy before starting.
-
-These checks help detect unavailable dependencies and unhealthy application instances. They do not provide Redis high availability or automatically restore lost Redis data.
-
-## 10. Observability during failures
-
-The application uses Micrometer observations and metrics to make important operations observable.
-
-Relevant observation names include:
-
-```text
-traffic.decision
-traffic.policy.lookup
-traffic.quota.evaluate
-traffic.lease.allocate
-traffic.lease.consume
-
-redis.lease.acquire
-redis.lease.consume
-redis.lease.renew
-redis.lease.release
-redis.token-bucket.consume
-```
-
-These observations can help investigate:
-
-- Increased request-decision latency.
-- Failed lease allocation.
-- Lease consumption failures.
-- Redis operation latency.
-- Unexpected application errors.
-
-Prometheus and Grafana provide metrics collection and visualization. Jaeger provides distributed trace inspection.
-
-When troubleshooting, correlate application logs, gateway health, Redis availability, and the relevant operation traces.
-
-## 11. Failure scenarios and current guarantees
-
-| Scenario | Implemented behavior | Important limitation |
-|---|---|---|
-| Gateway process failure | Other healthy gateways can continue serving traffic | Depends on load balancer and shared Redis availability |
-| Gateway restart | Gateway can become healthy and rejoin the load balancer | Local in-memory state is not persisted |
-| Redis startup failure | Global capacity registration retries | Startup fails after all attempts are exhausted |
-| Redis runtime failure | Redis operations can fail with runtime exceptions | No general distributed-coordination fallback |
-| Lease expiration | Expired lease is detected and can be reclaimed | Reclamation occurs during a later acquisition |
-| Lease exhaustion | Local entry is removed and release is attempted | Release may fail or find no remaining lease |
-| Graceful shutdown | Attempts to release locally tracked leases | Unexpected process termination cannot run the handler |
-| Redis infrastructure failure | Health checks can detect Redis unavailability | Automatic Redis failover is not implemented by the application |
-
-## 12. Production considerations
-
-The following are operational recommendations, not claims about features already implemented by the application.
-
-For production deployments, consider:
-
-- Redis replication and automatic failover.
-- Multi-AZ Redis deployment.
-- Redis authentication and TLS.
-- Persistence and backup/recovery procedures.
-- Connection timeout and command timeout policies.
-- Runtime retry and circuit-breaker policies where appropriate.
-- Alerts for Redis connectivity, gateway readiness, and lease-operation failures.
-- Controlled failure testing for Redis and gateway instances.
-- Capacity and recovery testing under concurrent load.
-
-The AWS deployment documented for this project used a single-node Redis OSS 7.1 ElastiCache deployment. It demonstrated gateway-level failure recovery, but it did not validate Redis high availability or Redis failover.
-
-## 13. Related documentation
+## 10. Related documentation
 
 - [Architecture Overview](overview.md)
 - [Architecture Components](components.md)
 - [Distributed Coordination](distributed-coordination.md)
-- [Lease Lifecycle](lease-lifecycle.md)
+- [Getting Started: Configuration](../getting-started/configuration.md)
 - [Monitoring](../guides/monitoring.md)
-- [Deployment](../guides/deployment.md)
-- [Graceful Shutdown](../operations/graceful-shutdown.md)
-- [Production Checklist](../operations/production-checklist.md)
