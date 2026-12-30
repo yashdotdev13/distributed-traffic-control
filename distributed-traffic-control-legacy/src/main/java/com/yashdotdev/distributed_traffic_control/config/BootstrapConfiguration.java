@@ -11,6 +11,7 @@ public class BootstrapConfiguration {
     @ConditionalOnMissingBean(GlobalCapacityBootstrap.class)
     public GlobalCapacityBootstrap globalCapacityBootstrap(
             com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator leaseCoordinator,
+            com.yashdotdev.distributed_traffic_control.policy.PolicyStore policyStore,
             com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy defaultTrafficPolicy,
             @org.springframework.beans.factory.annotation.Value(
                     "${allocation.bootstrap.max-attempts:5}") int maxAttempts,
@@ -19,6 +20,7 @@ public class BootstrapConfiguration {
 
         return new GlobalCapacityBootstrap(
                 leaseCoordinator,
+                policyStore,
                 defaultTrafficPolicy,
                 maxAttempts,
                 retryDelayMs);
