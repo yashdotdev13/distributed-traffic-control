@@ -34,8 +34,8 @@ jobs:
           --health-retries 10
 
     env:
-      REDIS_HOST: 127.0.0.1
-      REDIS_PORT: 6379
+      SPRING_DATA_REDIS_HOST: 127.0.0.1
+      SPRING_DATA_REDIS_PORT: 6379
 
     steps:
       - name: Checkout repository
@@ -96,8 +96,8 @@ jobs:
             --network "$NETWORK" \
             -p 127.0.0.1::8081 \
             -e SERVER_PORT=8081 \
-            -e REDIS_HOST="$REDIS_CONTAINER" \
-            -e REDIS_PORT=6379 \
+            -e SPRING_DATA_REDIS_HOST="$REDIS_CONTAINER" \
+            -e SPRING_DATA_REDIS_PORT=6379 \
             -e NODE_ID=ci-validation \
             -e LEASE_DURATION=PT30S \
             -e LEASE_CAPACITY=10 \

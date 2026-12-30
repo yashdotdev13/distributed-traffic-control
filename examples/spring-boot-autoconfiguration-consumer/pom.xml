@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
+﻿<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -23,8 +23,8 @@
     <dependencies>
         <dependency>
             <groupId>com.yashdotdev</groupId>
-            <artifactId>distributed-traffic-control</artifactId>
-            <version>1.2.0</version>
+            <artifactId>distributed-traffic-control-spring-boot-starter-redis</artifactId>
+            <version>2.0.0</version>
         </dependency>
 
         <dependency>

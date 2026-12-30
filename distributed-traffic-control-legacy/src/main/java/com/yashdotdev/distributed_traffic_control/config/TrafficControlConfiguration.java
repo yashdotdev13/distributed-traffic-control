@@ -1,0 +1,171 @@
+package com.yashdotdev.distributed_traffic_control.config;
+
+import com.yashdotdev.distributed_traffic_control.allocation.*;
+import com.yashdotdev.distributed_traffic_control.lease.InMemoryLeaseStore;
+import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
+import com.yashdotdev.distributed_traffic_control.lease.LeaseStore;
+import com.yashdotdev.distributed_traffic_control.lease.TokenBucketCoordinator;
+import com.yashdotdev.distributed_traffic_control.monitoring.TrafficControlMetrics;
+import com.yashdotdev.distributed_traffic_control.policy.*;
+import com.yashdotdev.distributed_traffic_control.quota.InMemoryQuotaCoordinator;
+import com.yashdotdev.distributed_traffic_control.quota.QuotaCoordinator;
+import com.yashdotdev.distributed_traffic_control.traffic.LegacyTrafficControlService;
+import com.yashdotdev.distributed_traffic_control.traffic.TrafficControlService;
+import com.yashdotdev.distributed_traffic_control.traffic.TrafficDecisionEngine;
+import com.yashdotdev.distributed_traffic_control.traffic.algorithm.FixedWindowTrafficControlAlgorithm;
+import com.yashdotdev.distributed_traffic_control.traffic.algorithm.SlidingWindowTrafficControlAlgorithm;
+import com.yashdotdev.distributed_traffic_control.traffic.algorithm.TokenBucketTrafficControlAlgorithm;
+
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+
+import java.time.Clock;
+import java.util.Map;
+
+@Configuration
+@Import({
+        AllocationStrategyConfiguration.class,
+        BootstrapConfiguration.class
+})
+@EnableConfigurationProperties(FailureHandlingProperties.class)
+public class TrafficControlConfiguration {
+
+    @Bean
+    public Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(PolicyManagementService.class)
+    public PolicyManagementService policyManagementService(
+            PolicyStore policyStore,
+            PolicyChangePublisher policyChangePublisher) {
+
+        return new DefaultPolicyManagementService(
+                policyStore,
+                policyChangePublisher);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(QuotaCoordinator.class)
+    public QuotaCoordinator quotaCoordinator(
+            Clock clock,
+            TrafficControlAlgorithmResolver algorithmResolver) {
+
+        return new InMemoryQuotaCoordinator(clock, algorithmResolver);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(LeaseStore.class)
+    public LeaseStore leaseStore() {
+        return new InMemoryLeaseStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(CapacityAllocator.class)
+    public CapacityAllocator capacityAllocator(
+            LeaseCoordinator leaseCoordinator,
+            AllocationStrategy allocationStrategy,
+            AllocationProperties allocationProperties,
+            LeaseStore leaseStore,
+            Clock clock) {
+
+        return new InMemoryCapacityAllocator(
+                leaseCoordinator,
+                allocationStrategy,
+                allocationProperties.getNodeId(),
+                allocationProperties.getLeaseDuration(),
+                leaseStore,
+                clock);
+    }
+
+    @Bean
+    public TrafficDecisionEngine trafficDecisionEngine(
+            PolicyProvider policyProvider,
+            QuotaCoordinator quotaCoordinator,
+            CapacityAllocator capacityAllocator,
+            TrafficControlMetrics trafficControlMetrics,
+            ObservationRegistry observationRegistry,
+            TokenBucketCoordinator tokenBucketCoordinator,
+            FailureHandlingProperties failureHandlingProperties) {
+
+        return new TrafficDecisionEngine(
+                policyProvider,
+                quotaCoordinator,
+                capacityAllocator,
+                trafficControlMetrics,
+                observationRegistry,
+                tokenBucketCoordinator,
+                failureHandlingProperties.getRedisStrategy());
+    }
+
+    @Bean
+    public TrafficPolicy defaultTrafficPolicy(Clock clock) {
+        return new TrafficPolicy(
+                "default-policy",
+                "Default Traffic Policy",
+                TrafficPolicyType.TOKEN_BUCKET,
+                PolicyStatus.ACTIVE,
+                100,
+                10,
+                clock.instant());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(TrafficControlService.class)
+    public TrafficControlService trafficControlService(
+            TrafficDecisionEngine trafficDecisionEngine) {
+
+        return new LegacyTrafficControlService(trafficDecisionEngine);
+    }
+
+    @Bean
+    public TrafficControlMetrics trafficControlMetrics(
+            MeterRegistry meterRegistry) {
+
+        return new TrafficControlMetrics(meterRegistry);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(TokenBucketTrafficControlAlgorithm.class)
+    public TokenBucketTrafficControlAlgorithm tokenBucketTrafficControlAlgorithm(
+            Clock clock) {
+
+        return new TokenBucketTrafficControlAlgorithm(clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(FixedWindowTrafficControlAlgorithm.class)
+    public FixedWindowTrafficControlAlgorithm fixedWindowTrafficControlAlgorithm(
+            Clock clock) {
+
+        return new FixedWindowTrafficControlAlgorithm(clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(SlidingWindowTrafficControlAlgorithm.class)
+    public SlidingWindowTrafficControlAlgorithm slidingWindowTrafficControlAlgorithm(
+            Clock clock) {
+
+        return new SlidingWindowTrafficControlAlgorithm(clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(TrafficControlAlgorithmResolver.class)
+    public TrafficControlAlgorithmResolver trafficControlAlgorithmResolver(
+            TokenBucketTrafficControlAlgorithm tokenBucketTrafficControlAlgorithm,
+            FixedWindowTrafficControlAlgorithm fixedWindowTrafficControlAlgorithm,
+            SlidingWindowTrafficControlAlgorithm slidingWindowTrafficControlAlgorithm) {
+
+        return new InMemoryTrafficControlAlgorithmResolver(Map.of(
+                TrafficPolicyType.TOKEN_BUCKET, tokenBucketTrafficControlAlgorithm,
+                TrafficPolicyType.FIXED_WINDOW, fixedWindowTrafficControlAlgorithm,
+                TrafficPolicyType.SLIDING_WINDOW, slidingWindowTrafficControlAlgorithm));
+    }
+}

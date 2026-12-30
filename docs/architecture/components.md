@@ -1,517 +1,241 @@
-# System Components
+# Architecture Components
 
-This page describes the main components of the Distributed Traffic Control system, their responsibilities, and how they collaborate to evaluate traffic requests.
+This page explains the responsibilities and boundaries of the v2.0.0 modules. Distributed Traffic Control is designed as a library that an existing Spring Boot application can integrate; it is not required to run as a separate gateway service.
 
-The implementation is organized into Java packages that separate API handling, policy management, quota evaluation, capacity allocation, distributed lease coordination, and application lifecycle management.
+## 1. Module overview
 
-## 1. Component overview
+The repository separates the public traffic-control API, coordination implementations, Spring Boot wiring, and consumer-facing dependency artifacts.
 
-The application is organized around the following responsibilities:
+| Module | Responsibility |
+|---|---|
+| `distributed-traffic-control-core` | Framework-independent domain types, service contracts, policy abstractions, quota algorithms, and in-memory implementations |
+| `distributed-traffic-control-redis` | Redis-backed lease coordination, distributed token-bucket operations, Redis policy storage, and policy-change messaging |
+| `distributed-traffic-control-spring-boot-autoconfigure` | Spring Boot bean configuration for the core/local implementation |
+| `distributed-traffic-control-spring-boot-autoconfigure-redis` | Spring Boot configuration for Redis-backed components and Redis-specific properties |
+| `distributed-traffic-control-spring-boot-starter` | Consumer dependency that brings in the base auto-configuration |
+| `distributed-traffic-control-spring-boot-starter-redis` | Consumer dependency that adds Redis-backed auto-configuration to the base starter |
+| `distributed-traffic-control-spring-boot-starter-web` | Optional web integration dependency for applications using Spring MVC |
+| `distributed-traffic-control-legacy` | Retained legacy application module; it is separate from the modular library integration path |
 
-| Component | Package | Responsibility |
-|---|---|---|
-| Traffic API | `traffic.api` | Accepts traffic evaluation requests |
-| Traffic service | `traffic` | Exposes the traffic evaluation operation |
-| Decision engine | `traffic` | Coordinates policy lookup and quota decisions |
-| Policy management | `policy` | Registers, updates, activates, and retrieves policies |
-| Policy storage | `policy` | Persists policies in Redis |
-| Quota coordination | `quota` | Manages local quota state and quota algorithms |
-| Capacity allocation | `allocation` | Acquires and manages quota leases |
-| Lease coordination | `lease` | Coordinates distributed lease operations |
-| Monitoring | `monitoring` | Records traffic-control metrics |
-| Lifecycle management | `lifecycle` | Releases active leases during application shutdown |
+The starter artifacts are dependency entry points. The actual domain and coordination behavior lives in the core and Redis modules, while the auto-configuration modules assemble those implementations as Spring beans.
 
-## 2. High-level component interaction
+## 2. High-level architecture
 
-The following diagram illustrates the main request path and the supporting components.
+The following diagram shows the main library layers and the optional Redis integration.
 
 ```mermaid
 flowchart TD
-    Client[Client]
-    API[TrafficController]
-    Service[DefaultTrafficControlService]
-    Engine[TrafficDecisionEngine]
-    Policy[PolicyProvider]
-    RedisPolicy[RedisPolicyStore]
-    Quota[QuotaCoordinator]
+    Consumer[Existing Spring Boot application]
+    Starter[Spring Boot Starter]
+    AutoConfig[Core Auto-configuration]
+    Service[TrafficControlService]
+    Provider[PolicyProvider / PolicyStore]
+    Quota[QuotaCoordinator and algorithms]
     Allocator[CapacityAllocator]
-    LeaseStore[LeaseStore]
-    LeaseCoordinator[LeaseCoordinator]
-    Redis[Redis]
-    Metrics[TrafficControlMetrics]
+    Core[Core module and local implementations]
 
-    Client --> API
-    API --> Service
-    Service --> Engine
+    RedisStarter[Redis Starter]
+    RedisAuto[Redis Auto-configuration]
+    RedisImpl[Redis module implementations]
+    Redis[(Redis)]
 
-    Engine --> Policy
-    Policy --> RedisPolicy
-    RedisPolicy --> Redis
+    Consumer --> Starter
+    Starter --> AutoConfig
+    AutoConfig --> Service
+    AutoConfig --> Core
+    Service --> Provider
+    Service --> Quota
+    Service --> Allocator
 
-    Engine --> Quota
-    Engine --> Allocator
-    Allocator --> LeaseStore
-    Allocator --> LeaseCoordinator
-    LeaseCoordinator --> Redis
-
-    Engine --> Metrics
+    Consumer -. optional Redis dependency .-> RedisStarter
+    RedisStarter --> RedisAuto
+    RedisAuto --> RedisImpl
+    RedisImpl --> Redis
+    RedisAuto -. configures Redis-backed beans .-> Provider
+    RedisAuto -. configures Redis-backed coordination .-> Allocator
 ```
 
-For `TOKEN_BUCKET` policies, the decision engine uses the `DistributedTokenBucket` abstraction directly. The configured implementation is `RedisLeaseCoordinator`, which executes the distributed token-bucket operation in Redis.
+The application normally interacts with the library through `TrafficControlService` and policy-management abstractions. It does not need to construct internal coordinators or call Redis scripts directly.
 
-## 3. Traffic API layer
+## 3. Core domain and service API
 
-**Package:** `traffic.api`
+**Module:** `distributed-traffic-control-core`
 
-The API layer exposes the HTTP endpoints used by clients.
-
-### TrafficController
-
-`TrafficController` handles traffic evaluation requests.
-
-**Endpoint:**
-
-```http
-POST /api/v1/traffic/evaluate
-```
-
-Its responsibilities are:
-
-1. Accept a `TrafficEvaluationRequest`.
-2. Validate the request body.
-3. Convert the incoming subject into a `TrafficSubject`.
-4. Construct a domain-level `TrafficRequest`.
-5. Delegate evaluation to `TrafficControlService`.
-6. Convert the resulting `TrafficDecision` into an HTTP response.
-
-The controller does not implement quota algorithms or communicate with Redis directly.
-
-### Request model
-
-`TrafficEvaluationRequest` contains:
-
-| Field | Description |
-|---|---|
-| `requestId` | Identifier for the traffic request |
-| `subject` | Subject making the request |
-| `resource` | Resource being accessed |
-| `requestedAt` | Request timestamp |
-
-The nested subject request contains:
-
-- `subjectId`
-- `type`
-
-Supported subject types are:
-
-- `USER`
-- `API_KEY`
-- `IP_ADDRESS`
-- `TENANT`
-
-### Response model
-
-`TrafficEvaluationResponse` contains:
-
-| Field | Description |
-|---|---|
-| `status` | `ALLOWED` or `REJECTED` |
-| `reason` | Explanation of the decision |
-| `remainingCapacity` | Remaining quota capacity reported by the evaluation |
-
-The controller returns the evaluation result with HTTP 200. A `REJECTED` decision is an application-level traffic-control outcome, not necessarily an HTTP error.
-
-## 4. Traffic service layer
-
-**Package:** `traffic`
+The core module contains the domain model and contracts used by consumers and infrastructure implementations. It does not require Spring Boot or Redis to define the traffic-control API.
 
 ### TrafficControlService
 
-`TrafficControlService` defines the application-level operation:
+The primary evaluation contract is:
 
 ```java
 TrafficDecision evaluate(TrafficRequest request);
 ```
 
-It separates the API layer from the decision engine implementation.
+A consumer can inject this interface and submit a `TrafficRequest`. The result is a `TrafficDecision` with an `ALLOWED` or `REJECTED` status, a reason, and remaining-capacity information.
 
-### DefaultTrafficControlService
+### Request and subject model
 
-`DefaultTrafficControlService` is the current implementation.
+A request identifies the operation being evaluated, the subject making it, the resource, and the request timestamp. `TrafficSubject` represents a subject such as a user, API key, IP address, or tenant.
 
-It validates that the request is not null and delegates evaluation to `TrafficDecisionEngine`.
+### Policy model
 
-This keeps the service layer small while allowing the decision engine to own the evaluation workflow.
+`TrafficPolicy` describes the policy ID, name, algorithm type, status, capacity, refill rate, optional window duration, creation time, and version.
 
-## 5. Traffic decision engine
+Supported policy types are:
 
-**Class:** `TrafficDecisionEngine`
+| Type | Purpose |
+|---|---|
+| `TOKEN_BUCKET` | Controls consumption using a replenishing token balance |
+| `FIXED_WINDOW` | Applies a quota within fixed time windows |
+| `SLIDING_WINDOW` | Evaluates usage over a moving time window |
 
-The decision engine is the central orchestration component of the application.
+Policies can be `ACTIVE` or `INACTIVE`.
 
-It coordinates:
-
-- Policy lookup
-- Policy activation checks
-- Quota consumption
-- Capacity allocation
-- Lease consumption
-- Decision metrics
-- Observations for important operations
-
-### Evaluation workflow
-
-The engine follows this general workflow:
-
-1. Look up the applicable traffic policy.
-2. Reject the request if no policy is found.
-3. Reject the request if the policy is inactive.
-4. Construct a quota identity from the policy, subject, and resource.
-5. Select the evaluation path based on the policy type.
-6. Return an `ALLOWED` or `REJECTED` decision.
-
-### Policy-specific execution paths
-
-The implementation has two important execution paths.
-
-**A. TOKEN_BUCKET**
-
-For a `TOKEN_BUCKET` policy:
-
-1. The engine requires a `DistributedTokenBucket` implementation.
-2. It creates a `GlobalCapacityKey` from the policy ID and resource.
-3. It calls `tryConsume()` on the distributed token-bucket implementation.
-4. A non-negative result means the request is allowed.
-5. A negative result means the quota is exhausted and the request is rejected.
-
-The configured distributed implementation is `RedisLeaseCoordinator`, which performs the token-bucket operation using Redis.
-
-**B. Other policy types**
-
-For non-token-bucket policies:
-
-1. The engine calls `QuotaCoordinator.tryConsume()`.
-2. If quota is available, the request is allowed.
-3. If quota is exhausted, the engine attempts to allocate a lease.
-4. If allocation fails, the request is rejected.
-5. If allocation succeeds, the engine attempts to consume capacity from that lease.
-6. The final result determines whether the request is allowed or rejected.
-
-The engine also records decision duration and outcome metrics when monitoring is configured.
-
-## 6. Policy management
+## 4. Policy abstractions and storage
 
 **Package:** `policy`
 
-Policy components define how traffic should be evaluated.
+The policy layer separates policy lookup from the underlying storage mechanism.
 
-### TrafficPolicy
+- `PolicyProvider` supplies policies to the traffic evaluation path.
+- `PolicyStore` defines policy registration, lookup, update, removal, and default-policy operations.
+- `InMemoryPolicyProvider` provides a local in-memory implementation and implements both `PolicyProvider` and `PolicyStore`.
+- `RedisPolicyStore`, in the Redis module, implements both interfaces using Redis.
 
-`TrafficPolicy` represents a traffic-control policy.
+This abstraction allows the core evaluation flow to work with a policy provider without depending directly on Redis.
 
-It contains:
+### Redis policy storage
 
-- Policy ID
-- Name
-- Policy type
-- Status
-- Capacity
-- Refill rate
-- Optional window duration
-- Creation timestamp
+`RedisPolicyStore` stores policy values in Redis and maintains a process-local cache with a 30-second time-to-live. It supports resource policies, subject/resource policies, hierarchical scopes, and a default policy.
 
-Supported policy types:
+The Redis auto-configuration also wires policy-change publishing and subscription. A received change notification clears the subscriber instance's local policy cache. Redis Pub/Sub is transient; it is not a durable change log.
 
-| Policy type | Description |
-|---|---|
-| `TOKEN_BUCKET` | Token-bucket rate limiting |
-| `FIXED_WINDOW` | Fixed time-window quota |
-| `SLIDING_WINDOW` | Sliding time-window quota |
+Policy management is performed through the `PolicyStore` abstraction. Applications can register and update policies in their own startup or administration workflows.
 
-Policy status can be:
-
-- `ACTIVE`
-- `INACTIVE`
-
-### PolicyManagementService
-
-This interface defines policy-management operations:
-
-- Register a policy
-- Find a policy
-- List registered policies
-- Update a policy
-- Activate a policy
-- Deactivate a policy
-- Remove a policy
-- Set the default policy
-
-`DefaultPolicyManagementService` implements these operations by delegating storage operations to `PolicyStore`.
-
-### RedisPolicyStore
-
-`RedisPolicyStore` implements both `PolicyStore` and `PolicyProvider`.
-
-It is responsible for storing and retrieving policies using `StringRedisTemplate`.
-
-The implementation supports:
-
-- Resource-level policies
-- Subject-and-resource-specific policies
-- Default policies
-- Listing registered resource policies
-- Removing policies
-- Initializing a default policy only when one does not already exist
-
-Policy lookup follows this precedence:
-
-1. Subject-and-resource-specific policy
-2. Resource-level policy
-3. Default policy
-
-Policies are serialized into a Base64-encoded representation before being stored in Redis.
-
-### PolicyController
-
-`PolicyController` exposes policy-management endpoints under:
-
-```http
-/api/v1/policies
-```
-
-It supports creating, listing, updating, deleting, activating, and deactivating policies.
-
-## 7. Quota coordination
+## 5. Quota coordination and algorithms
 
 **Package:** `quota`
 
-Quota coordination manages quota state and delegates consumption to the appropriate algorithm.
+`QuotaCoordinator` defines quota consumption for a quota key and policy. The core module provides `InMemoryQuotaCoordinator`, which stores quota state in process-local memory and delegates algorithm execution through a `TrafficControlAlgorithmResolver`.
 
-### QuotaCoordinator
+The in-memory resolver maps policy types to the corresponding algorithm implementations:
 
-This interface defines the operation:
+- `TokenBucketTrafficControlAlgorithm`
+- `FixedWindowTrafficControlAlgorithm`
+- `SlidingWindowTrafficControlAlgorithm`
 
-```java
-QuotaConsumptionResult tryConsume(
-    QuotaKey quotaKey,
-    TrafficPolicy policy
-);
-```
+The local quota coordinator is process-local. Its state is not shared between application replicas.
 
-### InMemoryQuotaCoordinator
+The Redis module separately provides a distributed token-bucket implementation through the `DistributedTokenBucket` abstraction. In the Redis auto-configuration, `RedisLeaseCoordinator` supplies this implementation. Do not assume that the in-memory fixed-window and sliding-window quota implementations become distributed merely because Redis is also enabled.
 
-The current implementation is `InMemoryQuotaCoordinator`.
+## 6. Capacity allocation and leases
 
-It maintains quota state in a `ConcurrentHashMap` and synchronizes access to individual quota objects during consumption.
+**Packages:** `allocation` and `lease`
 
-Quota identity is constructed from:
-
-- Policy ID
-- Subject type
-- Subject ID
-- Resource
-
-The coordinator resolves the algorithm using `InMemoryTrafficControlAlgorithmResolver`.
-
-### Quota algorithms
-
-The implementation contains the following algorithms:
-
-| Algorithm | Implementation | Behavior |
-|---|---|---|
-| Token bucket | `TokenBucketTrafficControlAlgorithm` | Refills tokens according to elapsed time |
-| Fixed window | `FixedWindowTrafficControlAlgorithm` | Resets capacity when the configured window expires |
-| Sliding window | `SlidingWindowTrafficControlAlgorithm` | Removes expired request timestamps and evaluates the active window |
-
-**Important implementation detail:** `InMemoryQuotaCoordinator` is an in-memory implementation. The current Spring configuration also provides a separate Redis-backed token-bucket path through `DistributedTokenBucket`. These should not be described as equivalent distributed implementations.
-
-## 8. Capacity allocation
-
-**Package:** `allocation`
-
-Capacity allocation manages leases used by the non-token-bucket quota evaluation path.
+Capacity allocation manages leases that reserve portions of a global capacity pool.
 
 ### CapacityAllocator
 
-The interface defines three operations:
-
-```java
-Optional<QuotaLease> allocate(
-    TrafficPolicy policy,
-    QuotaKey quotaKey
-);
-
-LeaseConsumptionResult tryConsume(
-    QuotaLease lease,
-    Instant currentTime
-);
-
-void releaseAll();
-```
-
-### InMemoryCapacityAllocator
-
-`InMemoryCapacityAllocator` is the configured implementation.
-
-Its responsibilities include:
-
-- Reusing a valid locally stored lease
-- Removing and releasing stale leases
-- Determining the capacity to request
-- Requesting a new lease from `LeaseCoordinator`
-- Tracking acquired leases through `LeaseStore`
-- Consuming capacity from a lease
-- Releasing leases during shutdown
-
-It uses a lifecycle lock to coordinate allocation, consumption, and shutdown operations.
-
-### AllocationStrategy
-
-`AllocationStrategy` determines how much capacity should be requested for a lease.
-
-The current default implementation is `FixedAllocationStrategy`.
-
-Its configured behavior is to allocate the smaller of:
-
-- The policy capacity
-- The configured lease capacity
-
-This allows lease allocation size to be bounded independently of the total policy capacity.
-
-## 9. Lease coordination
-
-**Package:** `lease`
-
-Lease components manage distributed capacity reservations.
+`CapacityAllocator` coordinates lease allocation, consumption, and release for the local application instance. `InMemoryCapacityAllocator` is the provided implementation. It uses an `AllocationStrategy` to determine requested lease capacity and a `LeaseStore` to track leases known by that process.
 
 ### LeaseCoordinator
 
-This interface defines the distributed lease operations used by the allocator.
+`LeaseCoordinator` defines operations for acquiring, consuming, renewing, releasing, and recovering leases.
 
-The implementation includes operations for:
+The core module provides `InMemoryLeaseCoordinator`. The Redis module provides `RedisLeaseCoordinator`, which implements `LeaseCoordinator` and `DistributedTokenBucket`.
 
-- Acquiring a lease
-- Consuming lease capacity
-- Renewing a lease
-- Releasing a lease
+Redis lease operations use Lua scripts to perform related state changes atomically. Lease state stored in Redis is distinct from the allocator's local `LeaseStore`, which tracks leases used by that application instance.
 
-### RedisLeaseCoordinator
+### Lease lifecycle
 
-`RedisLeaseCoordinator` is the configured implementation.
+A lease includes its owner, allocated and remaining capacity, issue time, and expiry. Expired lease capacity can be reclaimed by the coordinator. The Redis implementation uses Redis server time for lease timing and Lua scripts for atomic coordination.
 
-It uses:
+## 7. Redis integration
 
-- `StringRedisTemplate`
-- `RedisKeyBuilder`
-- `Clock`
-- `ObservationRegistry`
+**Module:** `distributed-traffic-control-redis`
 
-It implements both `LeaseCoordinator` and `DistributedTokenBucket`.
+The Redis module contains infrastructure implementations rather than the public consumer entry point. Its main responsibilities include:
 
-Redis Lua scripts are used for atomic operations, including lease acquisition, lease consumption, renewal, release, expired-lease reclamation, and distributed token-bucket consumption.
+- Distributed lease coordination through `RedisLeaseCoordinator`.
+- Distributed token-bucket consumption through the same coordinator.
+- Policy persistence through `RedisPolicyStore`.
+- Policy-change publication and subscription for cache invalidation.
+- Redis key construction through `RedisKeyBuilder`.
 
-For the distributed token-bucket operation, Redis server time is used so that gateway instances rely on a shared time source.
+The Redis implementations use Spring Data Redis, including `StringRedisTemplate`. The Redis auto-configuration expects the consuming application to provide a working Spring Boot Redis connection configuration.
 
-### LeaseStore
+Redis-backed state can be shared by application instances connected to the same Redis deployment. Redis itself still needs an appropriate availability, persistence, and recovery design; the library does not provide Redis high availability.
 
-`LeaseStore` defines local lease-storage operations.
+## 8. Spring Boot auto-configuration
 
-The current implementation is `InMemoryLeaseStore`.
+**Modules:**
+- `distributed-traffic-control-spring-boot-autoconfigure`
+- `distributed-traffic-control-spring-boot-autoconfigure-redis`
 
-It maintains the leases known to an application instance. It should not be confused with the Redis-backed distributed lease state managed by `RedisLeaseCoordinator`.
+The base auto-configuration creates core beans when the application has not supplied matching beans. These include a clock, local lease and quota coordinators, policy provider, algorithm resolver, capacity allocator, and `TrafficControlService`.
 
-### QuotaLease
+The Redis auto-configuration registers Redis-specific properties and Redis-backed beans when the required Redis classes are available. It provides Redis lease coordination, Redis policy storage, policy-change messaging, and the Redis key builder.
 
-`QuotaLease` represents a lease associated with a quota key and includes the lease information required for allocation and consumption.
+Auto-configuration uses conditional bean creation so an application can provide its own implementation for supported abstractions.
 
-### Other lease components
+### Configuration responsibilities
 
-- `LeaseConsumptionResult` represents the result of a lease-consumption operation.
-- `GlobalCapacityKey` identifies the global capacity associated with a policy and resource.
-- `DistributedTokenBucket` defines the distributed token-bucket consumption abstraction.
+The base allocation properties include:
 
-## 10. Monitoring
-
-**Package:** `monitoring`
-
-`TrafficControlMetrics` provides the metrics integration used by the decision engine.
-
-The decision engine records outcomes such as:
-
-- Allowed requests
-- Rejected requests
-- Quota exhaustion
-- Lease allocation attempts
-- Lease allocation successes
-- Lease allocation failures
-- Decision duration
-
-The engine also creates observations around operations such as policy lookup, quota evaluation, lease allocation, and lease consumption when an `ObservationRegistry` is available.
-
-For details about metrics, tracing, and dashboards, see the [Monitoring guide](../guides/monitoring.md).
-
-## 11. Application lifecycle management
-
-**Package:** `lifecycle`
-
-### CapacityAllocatorShutdownHandler
-
-`CapacityAllocatorShutdownHandler` listens for Spring's `ContextClosedEvent`.
-
-When the application shuts down, it invokes:
-
-```java
-capacityAllocator.releaseAll();
+```properties
+allocation.node-id=local-node
+allocation.lease-duration=30s
+allocation.lease-capacity=10
 ```
 
-This allows the allocator to release active leases owned by the current node before the application exits.
+Redis-specific properties include:
 
-The handler logs successful cleanup and logs failures if lease release encounters an exception.
+```properties
+traffic-control.redis.key-namespace=traffic-control
+traffic-control.failure-handling.redis-strategy=FAIL_CLOSED
+```
 
-See [Graceful Shutdown](../operations/graceful-shutdown.md) for the operational details.
+Spring Boot's Redis connection properties, such as `spring.data.redis.host` and `spring.data.redis.port`, configure the Redis connection itself; they are not custom traffic-control properties.
 
-## 12. Spring configuration and dependency wiring
+The `redis-strategy` property currently binds the declared `FAIL_OPEN` and `FAIL_CLOSED` values, with `FAIL_CLOSED` as the default. The current Redis runtime path does not yet apply this property as an automatic fallback for Redis operation exceptions. See [Failure Handling](failure-handling.md).
 
-`TrafficControlConfiguration` is responsible for constructing the core application components.
+## 9. Starter artifacts
 
-The current configuration wires the following implementations:
+The starter modules provide convenient dependency choices for consumer applications.
 
-| Abstraction | Configured implementation |
+| Starter | Use it when |
 |---|---|
-| `PolicyStore` | `RedisPolicyStore` |
-| `PolicyProvider` | `RedisPolicyStore` |
-| `PolicyManagementService` | `DefaultPolicyManagementService` |
-| `QuotaCoordinator` | `InMemoryQuotaCoordinator` |
-| `LeaseCoordinator` | `RedisLeaseCoordinator` |
-| `LeaseStore` | `InMemoryLeaseStore` |
-| `CapacityAllocator` | `InMemoryCapacityAllocator` |
-| `AllocationStrategy` | `FixedAllocationStrategy` |
-| `TrafficControlService` | `DefaultTrafficControlService` |
-| `DistributedTokenBucket` | `RedisLeaseCoordinator` |
+| `distributed-traffic-control-spring-boot-starter` | You want the base Spring Boot integration with local in-memory implementations |
+| `distributed-traffic-control-spring-boot-starter-redis` | You want the base integration plus Redis-backed policy and coordination components |
+| `distributed-traffic-control-spring-boot-starter-web` | Your application also needs the optional Spring MVC integration dependency |
 
-The configuration also supplies a UTC `Clock`, a `RedisKeyBuilder`, the default traffic policy, and the monitoring dependencies.
+The Redis starter builds on the base starter and adds Redis auto-configuration. The web starter adds Spring MVC support; it does not turn the library into a standalone reverse proxy or API gateway.
 
-This table describes the configured application wiring, not every implementation available in the source tree. For example, `InMemoryPolicyProvider` and `InMemoryLeaseCoordinator` exist as alternative implementations but are not the configured production-path implementations described above.
+For dependency installation and setup, see [Installation](../getting-started/installation.md) and [Quick Start](../getting-started/quick-start.md).
 
-## 13. Design boundaries and implementation notes
+## 10. Consumer application boundary
 
-A few implementation details are important when reasoning about the current architecture:
+The consuming application owns its HTTP controllers, authentication, request identity extraction, API response mapping, and deployment topology. The library exposes the traffic-control service and supporting abstractions; an application can call that service from an existing request handler or other application workflow.
 
-- Policy persistence is Redis-backed through `RedisPolicyStore`.
-- Distributed lease operations are Redis-backed through `RedisLeaseCoordinator`.
-- The local quota coordinator stores quota state in application memory.
-- The local lease store tracks leases known to an application instance.
-- `TOKEN_BUCKET` evaluation uses the distributed Redis-backed token-bucket path.
-- Other policy types use the configured quota coordinator and can fall back to lease allocation.
-- The shutdown handler asks the allocator to release active leases owned by the current node.
+The repository includes a Spring Boot consumer example that demonstrates in-process integration. Its example HTTP endpoint belongs to that example application and should not be treated as a mandatory endpoint supplied by every library consumer.
 
-These boundaries matter when evaluating horizontal scaling, state consistency, and failure behavior. A component being used by multiple gateway instances does not automatically make its internal state distributed.
+## 11. Key design boundaries
+
+Keep these boundaries in mind when integrating or extending the library:
+
+- The core module defines domain contracts and local implementations without requiring Redis.
+- Redis-backed coordination and policy storage live in the Redis module.
+- Spring Boot auto-configuration assembles implementations; starter artifacts simplify dependency selection.
+- In-memory state is local to one process.
+- Redis-backed lease and token-bucket operations share state through Redis, subject to the Redis deployment's guarantees.
+- The in-memory fixed-window and sliding-window quota algorithms are not automatically distributed.
+- The consuming application controls its HTTP behavior and operational deployment.
 
 ## Related documentation
 
 - [Architecture Overview](overview.md)
 - [Distributed Coordination](distributed-coordination.md)
-- [Lease Lifecycle](lease-lifecycle.md)
 - [Failure Handling](failure-handling.md)
-- [Monitoring](../guides/monitoring.md)
-- [Graceful Shutdown](../operations/graceful-shutdown.md)
+- [Installation](../getting-started/installation.md)
+- [Configuration](../getting-started/configuration.md)
+- [Quick Start](../getting-started/quick-start.md)

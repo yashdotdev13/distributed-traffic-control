@@ -1,610 +1,220 @@
 # Monitoring and Observability
 
-This guide explains how to monitor Distributed Traffic Control using Spring Boot Actuator, Micrometer, Prometheus, Grafana, and OpenTelemetry.
+This guide covers monitoring a Spring Boot application that integrates Distributed Traffic Control v2.
 
-The observability setup covers two important aspects of the system:
+Distributed Traffic Control is a library embedded in the consumer application's process. It does not deploy or manage a monitoring stack, expose a standalone gateway, or require a particular metrics or tracing backend. The consumer application owns its Actuator endpoints, telemetry exporters, backend services, dashboards, retention, and alerting.
 
-- **Metrics:** Understand application behavior through numerical measurements such as request decisions, latency, and lease allocations.
-- **Distributed traces:** Understand the execution path of a request and identify time spent in different operations, including Redis-backed coordination.
+The relevant library modules include Micrometer Observation integration. The exact signals available depend on the selected implementation and the code paths exercised by the application. Verify the meters and observations in the running application before building dashboards or alerts around specific names.
 
-## 1. Observability architecture
+## 1. Observability model
 
-The application uses Micrometer for application instrumentation, Prometheus for metrics collection, Grafana for visualization, and Jaeger for distributed tracing.
+A typical consumer application can connect its instrumentation to the monitoring systems already used by its team.
 
 ```mermaid
 flowchart TB
-    subgraph Application["Spring Boot Gateway Instances"]
-        A1["Gateway 1"]
-        A2["Gateway 2"]
-        A3["Gateway 3"]
-        Actuator["Spring Boot Actuator"]
-        Metrics["Micrometer Metrics"]
-        Observation["Micrometer Observation"]
-        
-        A1 --> Actuator
-        A2 --> Actuator
-        A3 --> Actuator
-        
-        Actuator --> Metrics
-        A1 --> Observation
-        A2 --> Observation
-        A3 --> Observation
-    end
-
-    Prometheus["Prometheus"]
-    Grafana["Grafana"]
-    OTLP["OTLP Export"]
-    Jaeger["Jaeger"]
-
-    Metrics --> Prometheus
-    Prometheus --> Grafana
-
-    Observation --> OTLP
-    OTLP --> Jaeger
+    App[Consumer Spring Boot Application]
+    DTC[Distributed Traffic Control v2]
+    Micrometer[Micrometer Metrics and Observation]
+    MetricsBackend[Metrics Backend]
+    TraceExporter[Tracing Exporter]
+    TraceBackend[Tracing Backend]
+    App --> DTC
+    DTC --> Micrometer
+    App --> Micrometer
+    Micrometer --> MetricsBackend
+    Micrometer --> TraceExporter
+    TraceExporter --> TraceBackend
 ```
 
-### Responsibilities
-
-| Component | Responsibility |
+| Concern | Responsibility |
 |---|---|
-| Spring Boot Actuator | Exposes health and monitoring endpoints |
-| Micrometer | Instruments application metrics and observations |
-| Prometheus | Scrapes and stores metrics |
-| Grafana | Visualizes collected metrics |
-| OpenTelemetry | Exports distributed traces through OTLP |
-| Jaeger | Stores and visualizes traces |
+| Consumer application | Configures and operates health, metrics, and tracing endpoints |
+| Distributed Traffic Control | Provides traffic-control functionality and instrumentation where implemented |
+| Micrometer | Supplies the instrumentation and observation APIs used by the application and library |
+| Metrics backend | Collects and stores metrics using the application's configured exporter or scrape endpoint |
+| Tracing backend | Receives and displays traces through the application's configured tracing exporter |
 
-The metrics and tracing pipelines are separate:
+Metrics and traces are different signals. A metrics backend typically helps identify trends and aggregate behavior; traces help investigate the execution path and timing of individual operations.
 
-- Prometheus scrapes metrics exposed through the Actuator Prometheus endpoint.
-- OpenTelemetry exports distributed traces to Jaeger through OTLP.
-- OTLP metrics export is disabled in the current application configuration.
+## 2. Application health
 
-## 2. Spring Boot Actuator
+Health endpoints belong to the consumer Spring Boot application's Actuator configuration. The library does not define a universal application health URL or require a specific readiness configuration.
 
-Spring Boot Actuator provides operational endpoints for monitoring the application.
+If the consumer application uses Spring Boot Actuator, configure and expose only the endpoints needed by the deployment platform.
 
-The project exposes the following endpoints:
-
-| Endpoint | Purpose |
-|---|---|
-| `/actuator/health` | Overall application health |
-| `/actuator/info` | Application information |
-| `/actuator/prometheus` | Prometheus metrics |
-
-The relevant application configuration is:
+For example, an application may expose health and information endpoints:
 
 ```properties
-management.endpoints.web.exposure.include=health,info,prometheus
+management.endpoints.web.exposure.include=health,info
 management.endpoint.health.probes.enabled=true
-management.endpoint.health.group.readiness.include=readinessState,redis
-management.endpoint.health.show-details=never
 ```
 
-### Health check
+If Redis-backed coordination is enabled, decide how Redis availability should affect the application's readiness. The correct policy depends on whether the application can safely serve requests when Redis is unavailable and on the consumer application's own failure-handling design.
 
-Check the health of a gateway:
+Do not assume that the library's Redis failure-strategy property automatically changes readiness or provides automatic fail-open/fail-closed behavior. In the current v2 runtime, `FAIL_OPEN` and `FAIL_CLOSED` are declared configuration values but are not wired to automatic fallback behavior.
 
-```powershell
-Invoke-RestMethod http://localhost:8081/actuator/health
-```
+## 3. Metrics
 
-Expected response:
+The library includes Micrometer integration in relevant modules. The consumer application should use its existing metrics configuration and verify the actual meters exposed by the selected starter and execution paths.
 
-```json
-{
-  "status": "UP"
-}
-```
+Useful operational areas to investigate include:
 
-In the local distributed environment, the three gateway endpoints are:
-
-```text
-http://localhost:8081/actuator/health
-http://localhost:8082/actuator/health
-http://localhost:8083/actuator/health
-```
-
-### Readiness
-
-The readiness health group includes:
-
-- `readinessState`
-- `redis`
-
-This is important because a gateway that cannot access Redis may not be able to perform its distributed coordination operations correctly.
-
-The health endpoint is also used by the Docker Compose gateway health checks.
-
-## 3. Application metrics with Micrometer
-
-The application uses Micrometer to record operational metrics around traffic decisions and lease allocation.
-
-The metrics help understand:
-
-- Traffic decision throughput.
-- Allowed and rejected requests.
+- Traffic decision activity and outcomes.
 - Decision processing latency.
-- Quota exhaustion.
-- Lease allocation attempts.
-- Successful lease allocations.
-- Failed lease allocations.
+- Lease allocation and coordination activity when using Redis-backed coordination.
+- Quota exhaustion and capacity pressure.
+- Application errors and dependency failures.
 
-### Important application metrics
-
-| Metric | Purpose |
-|---|---|
-| `traffic_control_decision_duration_seconds` | Measures traffic decision duration |
-| `traffic_control_decisions_total` | Tracks traffic decisions |
-| `traffic_control_lease_allocations_total` | Tracks lease allocation activity |
-| `traffic_control_quota_exhausted_total` | Tracks quota exhaustion |
-
-The application also records decision outcomes and lease allocation outcomes through its metrics instrumentation.
-
-Metric names exposed by Prometheus may include Micrometer-specific suffixes depending on the meter type and exposition format.
-
-### Why these metrics matter
-
-**Decision throughput**
-
-Helps understand how many traffic evaluation operations the application processes over time.
-
-**Allowed versus rejected decisions**
-
-Helps identify whether traffic is being rejected because of quota exhaustion or other decision outcomes.
-
-**Decision latency**
-
-Helps identify changes in the time required to evaluate traffic requests.
-
-**Lease allocation activity**
-
-Helps understand how frequently gateways need additional capacity from the distributed coordination layer.
-
-**Quota exhaustion**
-
-Helps identify workloads that repeatedly reach their configured capacity limits.
+These are monitoring areas, not a promise that every application exposes a particular metric name or tag set. Inspect the running application's metrics endpoint or meter registry to determine the exact names, types, and labels before writing queries.
 
 ### Metric cardinality
 
-The project intentionally avoids high-cardinality identifiers in metric labels.
-
-Avoid using values such as:
+Avoid adding unbounded or sensitive values as metric labels, including:
 
 - Request IDs.
-- User IDs.
-- Subject IDs.
+- User or subject IDs.
 - API keys.
 - Arbitrary resource identifiers.
 
-Adding unique values as labels can create a large number of time series and increase Prometheus memory and storage requirements.
+High-cardinality labels can create excessive time series and increase monitoring-system memory and storage requirements. Prefer bounded dimensions only when they are supported by the instrumentation and useful for diagnosis.
 
-Prefer bounded dimensions such as decision status or operation type when those dimensions are supported by the instrumentation.
+### Interpret decisions separately from transport failures
 
-## 4. Prometheus
+A traffic-control decision with status `REJECTED` is an evaluated decision, not necessarily an HTTP or application error. Track decision outcomes separately from HTTP status codes, exceptions, and dependency failures.
 
-Prometheus collects application metrics by scraping the gateway instances.
+## 4. Prometheus and other metrics backends
 
-The metrics endpoint is:
+If the consumer application uses Prometheus, configure its Spring Boot metrics integration and expose the Prometheus endpoint through Actuator as appropriate for the application's dependencies and configuration.
+
+A typical endpoint path is:
 
 ```text
 /actuator/prometheus
 ```
 
-For local development:
+The actual endpoint is available only if the consumer application includes and configures the relevant Actuator and Prometheus registry dependencies.
 
-```text
-http://localhost:8081/actuator/prometheus
-http://localhost:8082/actuator/prometheus
-http://localhost:8083/actuator/prometheus
-```
+Before relying on a scrape configuration:
 
-### Start Prometheus
+1. Confirm the consumer application starts with the metrics dependencies.
+2. Confirm the configured metrics endpoint responds.
+3. Confirm the monitoring system can reach the application.
+4. Inspect the collected series and their labels.
+5. Build queries using the names and types actually exposed by the application.
 
-From the project root:
+Do not copy legacy gateway scrape targets or assume fixed local ports. Configure scrape targets for the consumer application's deployment topology.
 
-```powershell
-docker compose up -d
-```
+## 5. Dashboards and alerting
 
-Check the running services:
+Dashboards should reflect the actual application and workload. Useful panels may include:
 
-```powershell
-docker compose ps
-```
-
-Prometheus is exposed at:
-
-```text
-http://localhost:9090
-```
-
-### Verify scrape targets
-
-Open:
-
-```text
-http://localhost:9090/targets
-```
-
-The gateway targets should appear in the Prometheus target list.
-
-Verify that the targets are healthy and successfully being scraped.
-
-### Query metrics
-
-Open the Prometheus expression browser:
-
-```text
-http://localhost:9090
-```
-
-You can enter the application's metric names to inspect their collected values.
-
-For example:
-
-```promql
-traffic_control_decisions_total
-```
-
-To inspect quota exhaustion:
-
-```promql
-traffic_control_quota_exhausted_total
-```
-
-To inspect lease allocation activity:
-
-```promql
-traffic_control_lease_allocations_total
-```
-
-These are example metric selectors. The exact query behavior depends on the meter type and the series exposed by the running application.
-
-## 5. Grafana
-
-Grafana provides dashboards for visualizing the metrics collected by Prometheus.
-
-The Docker Compose configuration provisions:
-
-- Prometheus datasource configuration.
-- Dashboard provider configuration.
-- Dashboard JSON files.
-
-The relevant repository directories are:
-
-```text
-monitoring/
-└── grafana/
-    ├── provisioning/
-    │   ├── datasources/
-    │   └── dashboards/
-    └── dashboards/
-```
-
-### Open Grafana
-
-```text
-http://localhost:3000
-```
-
-The Grafana service is exposed through Docker Compose on port `3000`.
-
-The project mounts its datasource, dashboard provisioning, and dashboard files into the Grafana container.
-
-Use the configured datasource to inspect application metrics.
-
-### Useful dashboard signals
-
-A useful monitoring dashboard should make the following behaviors visible:
-
-| Signal | What it helps identify |
+| Area | Questions to answer |
 |---|---|
-| Traffic decisions | Overall application activity |
-| Allowed decisions | Successfully admitted traffic |
-| Rejected decisions | Traffic denied by the decision engine |
-| Decision duration | Changes in processing latency |
-| Lease allocations | Distributed capacity allocation activity |
-| Quota exhaustion | Capacity pressure |
+| Application health | Are application instances healthy and ready? |
+| Traffic decisions | How many requests are allowed or rejected? |
+| Decision latency | Is evaluation latency changing or breaching the application's SLO? |
+| Capacity | Is quota exhaustion increasing? |
+| Lease coordination | Are lease operations succeeding and completing within expected time? |
+| Redis | Is Redis reachable and responding within expected latency? |
+| Errors | Are application exceptions or dependency failures increasing? |
 
-When comparing gateway behavior, inspect the available metrics for each instance rather than assuming traffic is evenly distributed.
+Configure alert thresholds from measured workload behavior and service objectives rather than copying arbitrary values.
 
-## 6. Distributed tracing with OpenTelemetry
+The library does not provision Prometheus, Grafana, dashboards, alert rules, or monitoring infrastructure.
 
-Metrics show what is happening over time. Traces help understand how an individual operation moves through the application.
+## 6. Distributed tracing
 
-The project uses Spring Boot's Micrometer Observation and OpenTelemetry integration to export traces using the OpenTelemetry Protocol (OTLP).
+Micrometer Observation integration allows relevant library operations to participate in the consumer application's observation and tracing setup.
 
-Jaeger is used as the local trace backend and visualization interface.
+The consumer application must configure the tracing bridge, exporter, endpoint, sampling, and backend. The library does not require Jaeger or another particular tracing backend.
 
-### Traffic-decision observations
+When tracing is enabled, exercise representative request paths and inspect the traces produced by the actual application. Confirm which library operations appear and whether their parent-child relationships provide the detail needed for diagnosis.
 
-The application instruments important stages of the traffic-decision workflow.
+Potential areas to investigate include:
 
-| Observation | Purpose |
-|---|---|
-| `traffic.decision` | Overall traffic decision |
-| `traffic.policy.lookup` | Policy lookup |
-| `traffic.quota.evaluate` | Quota evaluation |
-| `traffic.lease.allocate` | Lease allocation request |
-| `traffic.lease.consume` | Consumption against an allocated lease |
+- Overall traffic evaluation.
+- Policy lookup.
+- Quota evaluation.
+- Lease allocation and consumption when those paths execute.
+- Redis-backed operations when using the Redis integration.
 
-### Redis lease observations
+These are useful investigation targets; do not assume every item is emitted as a named span in every configuration. Observation names and trace structure should be confirmed from the current implementation and runtime output.
 
-The Redis lease coordinator records observations around distributed lease operations.
+### Sampling
 
-| Observation | Purpose |
-|---|---|
-| `redis.lease.acquire` | Redis-backed lease acquisition |
-| `redis.lease.consume` | Redis-backed lease consumption |
-| `redis.lease.renew` | Redis-backed lease renewal |
-| `redis.lease.release` | Redis-backed lease release |
+Choose a sampling strategy based on request volume, diagnostic requirements, and telemetry cost. Sampling every request may be useful for local debugging, but can be expensive at production traffic levels.
 
-These observations help distinguish time spent in the traffic-decision workflow from time spent performing Redis-backed coordination.
+### Sensitive data
 
-An observation is emitted only when its corresponding code path executes. For example, a lease acquisition observation requires a request that reaches the lease-allocation path.
+Avoid placing API keys, credentials, raw request payloads, or sensitive user identifiers in span attributes or logs. Review the telemetry emitted by the consumer application and its dependencies.
 
-### Implementation locations
+## 7. Redis operational monitoring
 
-The main instrumentation points are:
+For applications using the Redis starter, monitor Redis as a critical external dependency.
 
-```text
-src/main/java/com/yashdotdev/distributed_traffic_control/
-├── traffic/
-│   └── TrafficDecisionEngine.java
-├── lease/
-│   └── RedisLeaseCoordinator.java
-└── config/
-    └── TrafficControlConfiguration.java
-```
+At minimum, consider:
 
-`TrafficDecisionEngine` instruments the decision workflow, while `RedisLeaseCoordinator` instruments Redis lease operations.
+- Redis availability and connection errors.
+- Command latency and timeout rates.
+- Memory utilization and eviction behavior.
+- Connection usage and saturation.
+- Replication and failover health where configured.
+- Application behavior during Redis interruption and recovery.
 
-`TrafficControlConfiguration` supplies the shared `ObservationRegistry` to the relevant components.
+The library's Redis-backed coordination uses shared Redis state, but it does not provision or operate Redis infrastructure. Redis atomic scripts do not, by themselves, provide high availability or durability.
 
-This shared registry connects the instrumentation across the application. It allows observations from different components to participate in the same tracing infrastructure.
+Validate outage behavior in the target environment. Do not assume the declared `FAIL_OPEN` or `FAIL_CLOSED` setting implements automatic fallback in the current v2 runtime.
 
-For example:
+See [Redis Operations](../operations/redis-operations.md) and [Failure Handling](../architecture/failure-handling.md).
 
-- `traffic.decision` helps inspect the overall traffic evaluation workflow.
-- `traffic.lease.allocate` helps identify when the workflow enters lease allocation.
-- `redis.lease.acquire` helps inspect the Redis-backed acquisition operation.
+## 8. Troubleshooting
 
-Together, these observations help narrow down where time is spent when investigating a slow traffic evaluation request.
-
-## 7. Jaeger configuration
-
-The application exports traces to Jaeger using OTLP over HTTP.
-
-The relevant application properties are:
-
-```properties
-management.opentelemetry.tracing.export.otlp.endpoint=${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
-
-management.tracing.sampling.probability=${TRACING_SAMPLING_PROBABILITY:1.0}
-
-management.otlp.metrics.export.enabled=false
-```
-
-For Docker Compose, gateway containers use:
-
-```yaml
-OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
-TRACING_SAMPLING_PROBABILITY: "1.0"
-```
-
-The hostname `jaeger` resolves to the Jaeger service on the Docker Compose network.
-
-### Jaeger ports
-
-| Port | Purpose |
-|---|---|
-| 16686 | Jaeger web interface |
-| 4317 | OTLP over gRPC |
-| 4318 | OTLP over HTTP |
-
-The application uses port `4318` for its configured OTLP HTTP endpoint.
-
-### Sampling probability
-
-The local configuration uses:
-
-```text
-TRACING_SAMPLING_PROBABILITY=1.0
-```
-
-A sampling probability of `1.0` means every trace is sampled.
-
-This is useful during local development and debugging.
-
-For production deployments, select a sampling strategy appropriate for the traffic volume, cost, and observability requirements.
-
-### Metrics and traces are exported separately
-
-The current configuration uses two separate observability paths:
-
-| Signal | Collection/export mechanism | Backend |
-|---|---|---|
-| Metrics | Micrometer and Actuator Prometheus endpoint | Prometheus |
-| Traces | Micrometer Observation and OpenTelemetry OTLP | Jaeger |
-
-The property:
-
-```properties
-management.otlp.metrics.export.enabled=false
-```
-
-disables OTLP metrics export.
-
-Therefore, application metrics are collected by Prometheus through scraping, while distributed traces are exported to Jaeger through OTLP.
-
-## 8. Generate and inspect a trace
-
-Start the local environment:
-
-```powershell
-docker compose up -d
-```
-
-Check the containers:
-
-```powershell
-docker compose ps
-```
-
-Open Jaeger:
-
-```text
-http://localhost:16686
-```
-
-Select the application service:
-
-```text
-distributed-traffic-control
-```
-
-Then select **Find Traces**.
-
-### Generate a traffic evaluation request
-
-Send a request to the traffic evaluation endpoint:
-
-```powershell
-$body = @{
-    requestId = "trace-test-001"
-    subject = @{
-        type = "USER"
-        subjectId = "demo-user"
-    }
-    resource = "demo-resource"
-    requestedAt = (Get-Date).ToUniversalTime().ToString("o")
-} | ConvertTo-Json -Depth 5
-
-Invoke-RestMethod `
-    -Uri "http://localhost:8081/api/v1/traffic/evaluate" `
-    -Method Post `
-    -ContentType "application/json" `
-    -Body $body
-```
-
-This request exercises the traffic evaluation endpoint.
-
-Depending on the policy and execution path, the trace can contain observations from the traffic-decision workflow and Redis-backed lease operations.
-
-Open the corresponding trace in Jaeger to inspect its available spans and timing information.
-
-**Privacy note:** The example identifiers are only for local testing. Do not add request IDs, subject IDs, API keys, or other sensitive or high-cardinality identifiers as span attributes.
-
-### Current tracing validation
-
-The local Docker Compose environment has been used to verify that:
-
-- The application and Redis services can run in the local environment.
-- A traffic evaluation request can be submitted.
-- Jaeger is accessible through its local web interface.
-- The application service and traces can be viewed in Jaeger.
-
-This confirms that the local tracing pipeline is operational at a basic level.
-
-However, the visibility of individual observations and the complete parent-child span hierarchy should be inspected separately. In particular, validate the expected traffic-decision and Redis lease observations by exercising requests that reach those code paths.
-
-The local Jaeger validation should not be interpreted as confirmation that Jaeger is deployed in the AWS environment. The AWS deployment and local Docker Compose observability setup are separate environments.
-
-## 9. Troubleshooting
-
-### Prometheus targets are down
-
-Check whether the gateway containers are running:
-
-```powershell
-docker compose ps
-```
-
-Check a gateway's health:
-
-```powershell
-Invoke-RestMethod http://localhost:8081/actuator/health
-```
-
-Check whether the metrics endpoint responds:
-
-```powershell
-Invoke-WebRequest http://localhost:8081/actuator/prometheus
-```
-
-Inspect gateway logs:
-
-```powershell
-docker compose logs --since=5m gateway-1
-```
-
-Also verify the Prometheus target configuration and ensure the gateway services are reachable from the Prometheus container.
-
-### Grafana does not display metrics
+### Metrics endpoint is unavailable
 
 Check:
 
-1. Prometheus is running.
-2. Gateway scrape targets are healthy.
-3. Prometheus contains the expected metric series.
-4. Grafana's provisioned datasource is available.
-5. The dashboard queries match the exposed metric names.
+1. The consumer application includes the required Actuator and metrics registry dependencies.
+2. The relevant endpoint is exposed in the application configuration.
+3. The application is running and reachable from the monitoring system.
+4. Endpoint access is not blocked by application security or network rules.
+5. Application logs contain no startup or exporter configuration errors.
 
-### Jaeger shows no traces
+### No traffic-control metrics appear
 
-Check the service status:
+Check that the selected starter and implementation include the relevant instrumentation, and that requests are reaching the code paths expected to record it. Inspect the meter registry and actual endpoint output rather than relying on assumed metric names.
 
-```powershell
-docker compose ps
-```
+### Traces are missing
 
-Inspect Jaeger logs:
+Check:
 
-```powershell
-docker compose logs --since=5m jaeger
-```
+1. The consumer application's tracing dependencies and exporter configuration.
+2. The configured OTLP or other tracing endpoint.
+3. Network connectivity from the application to the tracing backend.
+4. Sampling configuration.
+5. Whether the test request exercised an instrumented code path.
+6. Application logs for exporter errors.
 
-Inspect gateway logs:
+### Redis-related telemetry is missing
 
-```powershell
-docker compose logs --since=5m gateway-1
-```
+Not every traffic evaluation necessarily performs a Redis operation. Redis-related observations can appear only when the relevant Redis-backed code path executes. Confirm that the application uses the Redis starter and that the test exercises the operation being investigated.
 
-Verify that the gateway is configured with:
+## 9. Operational recommendations
 
-```text
-OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://jaeger:4318/v1/traces
-```
+Before production use:
 
-Also verify that the Jaeger OTLP HTTP receiver is reachable and that the request exercised an instrumented code path.
+- Configure health checks appropriate to the consumer application's deployment.
+- Monitor decision outcomes separately from transport errors.
+- Inspect actual metric names, types, and labels before creating dashboards.
+- Set alert thresholds from measured behavior and service objectives.
+- Monitor Redis as an external dependency when using the Redis starter.
+- Select an appropriate trace sampling strategy.
+- Avoid sensitive data and high-cardinality identifiers in telemetry.
+- Define retention and access controls for metrics, traces, and logs.
+- Test observability during application and Redis failure scenarios.
 
-### No Redis lease spans appear
+Metrics, traces, and logs provide complementary views. Together, they help investigate traffic-control behavior, performance changes, and distributed coordination failures.
 
-Not every traffic evaluation necessarily performs a lease operation.
-
-A Redis lease observation is emitted only when the corresponding operation executes.
-
-Exercise a request that reaches the lease allocation or consumption path and inspect the resulting trace again.
-
-## 10. Operational recommendations
-
-For a production deployment:
-
-- Use a sampling strategy suitable for the expected request volume.
-- Monitor gateway health and readiness.
-- Alert on sustained increases in decision latency.
-- Monitor rejected decisions and quota exhaustion.
-- Track lease allocation failures.
-- Monitor Redis connectivity and availability.
-- Avoid high-cardinality metric labels.
-- Avoid sensitive identifiers in traces.
-- Configure retention for metrics, traces, and logs.
-- Define alert thresholds based on observed workload behavior.
-
-Metrics, traces, and logs provide complementary views of the system. Using them together makes it easier to investigate performance issues and distributed coordination failures.
-
-## 11. Related documentation
+## Related documentation
 
 - [Installation](../getting-started/installation.md)
 - [Quick Start](../getting-started/quick-start.md)
@@ -613,5 +223,5 @@ Metrics, traces, and logs provide complementary views of the system. Using them 
 - [Distributed Coordination](../architecture/distributed-coordination.md)
 - [Failure Handling](../architecture/failure-handling.md)
 - [Deployment](deployment.md)
-- [Benchmark and Validation](../benchmarks/benchmark-and-validation.md)
-- [Troubleshooting](troubleshooting.md)
+- [Redis Operations](../operations/redis-operations.md)
+- [Production Checklist](../operations/production-checklist.md)
