@@ -1,5 +1,7 @@
 # Benchmark and Validation
 
+> **Historical validation note:** The gateway-based deployment, k6 runs, and AWS load-balancer experiments documented here were performed against the earlier application architecture. They are historical measurements, not performance or availability guarantees for the v2.0.0 library. Use the current v2 module tests and consumer integration example to validate the library.
+
 This document describes the performance benchmarks and validation activities performed for Distributed Traffic Control.
 
 It covers single-gateway and multi-gateway performance, quota behavior, automated testing, and gateway failure experiments.

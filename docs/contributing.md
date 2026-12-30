@@ -13,7 +13,7 @@ Before contributing, make sure you have:
 - Git
 - Java Development Kit (JDK) 21
 - Docker
-- Docker Compose V2
+- Docker (for Testcontainers-based integration tests and Redis-backed examples)
 - A GitHub account
 
 Familiarity with Java, Spring Boot, Redis, and distributed systems is helpful.
@@ -93,20 +93,19 @@ Use a descriptive branch name that communicates the purpose of the change.
 
 ## 5. Understand the project structure
 
-The application is organized around the following main responsibilities:
+The v2.0.0 codebase is organized as a Maven multi-module library. Start with these modules:
 
-| Package | Responsibility |
+| Module | Responsibility |
 |---|---|
-| `allocation` | Capacity allocation strategies |
-| `config` | Application and Redis configuration |
-| `lease` | Lease coordination and lifecycle |
-| `lifecycle` | Application lifecycle handling |
-| `monitoring` | Metrics and observations |
-| `policy` | Traffic policy management |
-| `quota` | Quota evaluation algorithms |
-| `traffic` | Traffic evaluation and API layer |
+| `distributed-traffic-control-core` | Framework-independent API and domain abstractions |
+| `distributed-traffic-control-redis` | Redis-backed implementations |
+| `distributed-traffic-control-spring-boot-autoconfigure` | Base Spring Boot auto-configuration |
+| `distributed-traffic-control-spring-boot-autoconfigure-redis` | Redis-specific auto-configuration |
+| `distributed-traffic-control-spring-boot-starter` | Base consumer starter |
+| `distributed-traffic-control-spring-boot-starter-redis` | Redis-backed consumer starter |
+| `distributed-traffic-control-spring-boot-starter-web` | Optional MVC integration |
 
-The application uses Spring Boot, Redis, and Lua scripts for atomic distributed coordination operations.
+The `distributed-traffic-control-legacy` module retains the earlier application implementation. New library work should target the appropriate v2 module rather than extending the legacy application by default.
 
 For a deeper understanding, read the [Architecture Overview](architecture/overview.md) before changing core coordination behavior.
 
@@ -169,7 +168,7 @@ Changes to distributed coordination require particular care.
 
 - Preserve atomicity for shared Redis operations.
 - Use Lua scripts when an operation requires multiple Redis commands to execute atomically.
-- Consider concurrent access from multiple gateway instances.
+- Consider concurrent access from multiple consumer application instances.
 - Handle missing, expired, and exhausted leases explicitly.
 - Avoid assuming that local in-memory state is shared across gateway instances.
 - Consider Redis unavailability and recovery behavior.
@@ -293,7 +292,7 @@ Include as much relevant information as possible:
 - Relevant logs or error messages.
 - Environment details, including Java, Docker, and Redis versions where relevant.
 
-For distributed coordination issues, include relevant gateway and Redis logs while avoiding secrets and sensitive data.
+For distributed coordination issues, include relevant consumer-application and Redis logs while avoiding secrets and sensitive data.
 
 ## 13. Questions and discussions
 

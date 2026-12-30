@@ -1,226 +1,132 @@
 # Lease Lifecycle
 
-This document explains how quota leases are allocated, consumed, released, and reclaimed in Distributed Traffic Control.
+A quota lease is a temporary reservation of shared capacity for an application node. Lease allocation reduces the capacity available to other nodes; consuming a lease uses its reserved capacity without requiring a new global allocation for every request.
 
-A lease represents a temporary allocation of shared quota capacity to a gateway node. Instead of coordinating every request against the global capacity pool, a gateway can consume capacity from its allocated lease.
+In v2, the lease contracts and in-memory implementations live in the core module. The Redis module provides a shared implementation for multi-instance coordination.
 
-The implementation combines:
+## 1. Main components
 
-- Redis-backed coordination for shared lease state.
-- An in-memory lease store for tracking leases within each gateway.
-- Atomic Redis Lua scripts for lease operations.
-- Explicit lease release when capacity is exhausted or the application shuts down.
-- Expiration-based reclamation as a recovery mechanism.
+| Component | Responsibility |
+|---|---|
+| `CapacityAllocator` | Obtains, reuses, consumes, and releases leases for an application instance |
+| `InMemoryCapacityAllocator` | Provided allocator implementation; tracks leases locally |
+| `LeaseStore` | Stores leases known to the current process |
+| `InMemoryLeaseStore` | Local `ConcurrentHashMap`-backed lease store |
+| `LeaseCoordinator` | Contract for capacity registration and distributed lease operations |
+| `InMemoryLeaseCoordinator` | Process-local lease coordination implementation |
+| `RedisLeaseCoordinator` | Redis-backed lease coordination implementation |
+| `QuotaLease` | Lease identity, owner, allocated capacity, remaining capacity, and timestamps |
+| `AllocationStrategy` | Determines how much capacity to request for a lease |
 
-## 1. Lease lifecycle overview
+The allocator's local lease store is not the shared capacity store. With Redis coordination, the lease record and global capacity are stored in Redis while each process tracks the leases it is currently using.
 
-A lease moves through a lifecycle that starts with allocation and ends with release or expiration.
+## 2. Conceptual lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> AllocationRequested
-    AllocationRequested --> Active: Capacity acquired
-    AllocationRequested --> AllocationUnavailable: Insufficient capacity
-    AllocationUnavailable --> [*]
-
+    [*] --> Requested
+    Requested --> Active: Lease acquired
+    Requested --> Unavailable: Capacity unavailable
     Active --> Active: Capacity consumed
-    Active --> Released: Capacity exhausted
     Active --> Released: Explicit release
-    Active --> Expired: Lease expires
-    Active --> Released: Graceful shutdown
-
-    Expired --> Reclaimed: Later acquisition reclaims unused capacity
+    Active --> Released: Capacity exhausted
+    Active --> Expired: Expiry reached
+    Expired --> Reclaimed: Recovery operation
+    Unavailable --> [*]
     Released --> [*]
     Reclaimed --> [*]
 ```
 
-The state diagram describes the conceptual lifecycle. The implementation does not persist a separate state field for every state shown.
+This is a conceptual view. The implementation does not persist a separate state field for every state shown.
 
-## 2. Lease data model
+## 3. Lease data
 
-The `QuotaLease` class represents a lease.
+`QuotaLease` contains:
 
-| Field | Description |
+| Field | Meaning |
 |---|---|
-| `leaseId` | Unique identifier for the lease |
-| `quotaKey` | Identifies the policy, subject, and resource quota |
-| `nodeId` | Gateway node that owns the lease |
-| `allocatedCapacity` | Total capacity allocated to the lease |
-| `remainingCapacity` | Capacity that has not yet been consumed |
+| `leaseId` | Unique lease identifier |
+| `quotaKey` | Policy, subject, and resource identity |
+| `nodeId` | Node that owns the lease |
+| `allocatedCapacity` | Capacity reserved when the lease was acquired |
+| `remainingCapacity` | Capacity still available to consume |
 | `issuedAt` | Lease creation timestamp |
 | `expiresAt` | Lease expiration timestamp |
 
-The constructor validates that:
+A lease must have a positive allocated capacity and an expiry later than its issue time. The model supports checking expiry and remaining capacity, consuming one unit, and extending its expiry.
 
-- Required identifiers and timestamps are not null.
-- Allocated capacity is greater than zero.
-- Expiration occurs after issuance.
+## 4. Allocation
 
-The model also provides operations to check expiration, check remaining capacity, consume capacity, and extend the expiration timestamp.
+`InMemoryCapacityAllocator.allocate(policy, quotaKey)` performs the local allocation workflow under a lifecycle lock:
 
-## 3. Local lease tracking
+1. Return an empty result if shutdown has started.
+2. Determine the requested lease size using the configured `AllocationStrategy`.
+3. Look for a locally tracked lease for the quota key.
+4. Remove an expired local lease entry.
+5. Reuse an active lease when it has remaining capacity and its node and allocation size are compatible.
+6. If an active lease is incompatible, ask the coordinator to release it. If release fails, do not request a replacement.
+7. Ask the coordinator to acquire a new lease.
+8. Save a successfully acquired lease in the local store.
 
-Each gateway maintains its own local lease store through `InMemoryLeaseStore`.
-
-```mermaid
-flowchart TD
-    A[Gateway Node] --> B[InMemoryCapacityAllocator]
-    B --> C[InMemoryLeaseStore]
-    C --> D[ConcurrentHashMap]
-    D --> E[QuotaKey to QuotaLease]
-    B --> F[LeaseCoordinator]
-    F --> G[(Redis)]
-```
-
-The store uses a `ConcurrentHashMap` keyed by `QuotaKey`.
-
-Its responsibilities are:
-
-- `find(quotaKey)`: Find a locally tracked lease.
-- `findAll()`: Return a snapshot of locally tracked leases.
-- `save(lease)`: Store or replace a lease for its quota key.
-- `remove(quotaKey)`: Remove the local lease entry.
-
-The local store is not the distributed source of truth. Redis coordinates shared capacity and lease state across gateway nodes.
-
-This distinction is important: a gateway restart loses its in-memory lease tracking, but Redis may still contain the corresponding distributed lease until it is released or expires.
-
-## 4. Lease allocation
-
-Lease allocation is performed by `InMemoryCapacityAllocator.allocate()`.
-
-The allocator synchronizes lifecycle operations using a `lifecycleLock`.
-
-
-The allocation process is:
-
-1. Check whether the allocator is shutting down. If so, return an empty result.
-2. Read the current time from the configured `Clock`.
-3. Determine the requested allocation size using the configured `AllocationStrategy`.
-4. Look for an existing lease for the requested `QuotaKey`.
-5. If the existing lease has expired, remove the stale local entry without attempting to release it.
-6. If the existing lease is active, has remaining capacity, and matches the required allocation capacity and configured node, reuse it.
-7. If the existing lease is active but incompatible, attempt to release it through the coordinator.
-8. If releasing an incompatible lease fails, retain the local entry and do not acquire a replacement.
-9. Request a new lease from `LeaseCoordinator`.
-10. Save the newly acquired lease in the local store.
-
+The coordinator returns an empty result when the requested capacity cannot be allocated. Redis or other infrastructure exceptions may instead propagate from the underlying implementation.
 
 ```mermaid
 sequenceDiagram
-    participant T as TrafficDecisionEngine
-    participant A as InMemoryCapacityAllocator
-    participant S as InMemoryLeaseStore
-    participant C as LeaseCoordinator
-    participant R as Redis
+    participant Caller
+    participant Allocator as CapacityAllocator
+    participant Store as Local LeaseStore
+    participant Coordinator as LeaseCoordinator
+    participant Redis
 
-    T->>A: allocate(policy, quotaKey)
-    A->>A: Check shutdown state
-    A->>A: Read current time
-    A->>A: Determine allocation capacity
-    A->>S: find(quotaKey)
-
-    alt Existing lease is active and compatible
-        S-->>A: Existing lease
-        A-->>T: Existing lease
-
-    else Existing lease is expired
-        S-->>A: Expired lease
-        A->>S: remove(quotaKey)
-        Note over A: No release attempted for expired lease
-        A->>C: acquireLease(...)
-        C->>R: Execute atomic acquisition script
-        R-->>C: Acquisition result
-        C-->>A: Lease result
-
-    else Existing lease is active but incompatible
-        S-->>A: Existing lease
-        A->>C: releaseLease(existingLease)
-        C->>R: Execute release operation
-        R-->>C: Release result
-
-        alt Release succeeds
-            A->>S: remove(quotaKey)
-            A->>C: acquireLease(...)
-            C->>R: Execute atomic acquisition script
-            R-->>C: Acquisition result
-            C-->>A: Lease result
-
-        else Release fails
-            Note over A: Retain existing local lease
-            A-->>T: Empty result
+    Caller->>Allocator: allocate(policy, quotaKey)
+    Allocator->>Store: find(quotaKey)
+    alt Existing lease is compatible
+        Store-->>Allocator: Existing lease
+        Allocator-->>Caller: Existing lease
+    else No reusable lease
+        Allocator->>Coordinator: acquireLease(...)
+        opt Redis-backed coordinator
+            Coordinator->>Redis: Atomic acquisition script
+            Redis-->>Coordinator: Acquisition result
         end
-
-    else No existing lease
-        S-->>A: Empty result
-        A->>C: acquireLease(...)
-        C->>R: Execute atomic acquisition script
-        R-->>C: Acquisition result
-        C-->>A: Lease result
-    end
-
-    opt New lease acquired
-        A->>S: save(lease)
-        A-->>T: Lease
+        Coordinator-->>Allocator: Lease or empty
+        opt Lease acquired
+            Allocator->>Store: save(lease)
+        end
+        Allocator-->>Caller: Lease or empty
     end
 ```
 
-### Allocation capacity
+The default fixed allocation strategy bounds the requested lease size by the policy capacity and configured lease capacity.
 
-The requested lease capacity is determined by the configured allocation strategy.
+## 5. Consumption
 
-The allocator passes the following information to the coordinator:
+The allocator delegates consumption to `LeaseCoordinator.tryConsume(lease, nodeId, currentTime)`.
 
-- Quota identity.
-- Gateway node identifier.
-- Requested capacity.
-- Configured lease duration.
+The coordinator checks lease existence, node ownership, expiry, and remaining capacity. The Redis implementation performs the checks and decrement atomically in a Lua script, using Redis server time for expiry validation.
 
-The Redis coordinator then performs the global capacity check and lease creation atomically.
+The Redis script's negative result codes represent expected lease-state outcomes:
 
-If sufficient capacity is unavailable, allocation returns an empty result rather than creating a lease.
+| Code | Meaning |
+|---:|---|
+| `-1` | Lease does not exist |
+| `-2` | Lease belongs to another node |
+| `-3` | Lease has expired |
+| `-4` | Invalid request or insufficient remaining capacity |
 
-## 5. Lease consumption
+The coordinator maps these to an unsuccessful `LeaseConsumptionResult`. They are not equivalent to a Redis connection exception.
 
-Once a lease is available, the gateway can consume capacity from it.
+The allocator responds as follows:
 
-`InMemoryCapacityAllocator.tryConsume()` delegates consumption to `LeaseCoordinator`, passing:
+- If consumption succeeds and capacity remains, it keeps the lease in the local store.
+- If consumption succeeds and remaining capacity reaches zero, it removes the local entry and attempts to release the distributed lease.
+- If consumption fails, it removes the local entry and attempts to release the lease.
 
-- The lease.
-- The configured gateway node ID.
-- The request timestamp.
+A release attempt can itself fail. Do not assume that removing a local entry proves the distributed lease was released.
 
-The Redis implementation validates the lease before decrementing its remaining capacity.
+## 6. Renewal
 
-The operation checks:
-
-1. Whether the lease exists.
-2. Whether the requesting node owns the lease.
-3. Whether the lease has expired.
-4. Whether remaining capacity is available.
-
-The operation is atomic through a Redis Lua script.
-
-The result is represented by `LeaseConsumptionResult`, which contains:
-
-- `consumed`: Whether capacity was successfully consumed.
-- `remainingCapacity`: The remaining capacity returned by the coordinator.
-
-### Consumption outcomes
-
-| Outcome | Allocator behavior |
-|---|---|
-| Consumption succeeds and capacity remains | Keep the lease in the local store |
-| Consumption succeeds and capacity reaches zero | Remove the local entry and release the lease |
-| Consumption fails | Remove the local entry and attempt to release the lease |
-
-When capacity reaches zero, the allocator releases the lease so that the remaining global capacity can be managed by the coordinator.
-
-A failed consumption also causes the allocator to discard its local lease entry. The coordinator's release operation determines whether the distributed lease can actually be released.
-
-## 6. Lease renewal
-
-The `LeaseCoordinator` interface exposes:
+The `LeaseCoordinator` contract supports:
 
 ```java
 boolean renewLease(
@@ -230,161 +136,86 @@ boolean renewLease(
 );
 ```
 
-The Redis implementation validates the lease, node ownership, and extension duration before executing the renewal script.
+The Redis implementation checks that the lease exists, belongs to the requesting node, has not expired, and receives a positive extension. The expiry is extended relative to the existing expiry timestamp, and the expiry registry is updated atomically.
 
-The renewal operation:
+Although the coordinator supports renewal, `InMemoryCapacityAllocator` does not automatically schedule or invoke renewal. Applications should not assume that leases are renewed in the background.
 
-1. Checks that the lease exists.
-2. Verifies that the requesting node owns it.
-3. Rejects an already expired lease.
-4. Requires a positive extension.
-5. Extends the existing expiration timestamp.
-6. Updates the lease expiration registry.
+## 7. Release
 
-The expiration is extended relative to the existing expiration timestamp, not relative to the current time.
+A release returns unused capacity to the global capacity pool.
 
-**Implementation note:** Although lease renewal is supported by the coordinator, the inspected `InMemoryCapacityAllocator` does not schedule or invoke automatic renewal. The current allocator relies on the configured lease duration and obtains another lease when its locally tracked lease is no longer usable.
+The Redis release script checks that the lease exists and belongs to the owner, reads its remaining capacity, deletes the lease record, removes it from the expiry registry, and returns the unused capacity to the global pool when that key exists.
 
-## 7. Lease release
+The allocator attempts release when:
 
-Lease release returns unused capacity to the shared global capacity pool.
+- An active but incompatible lease must be replaced.
+- Lease consumption fails.
+- A successful consumption exhausts the lease.
+- The allocator's `releaseAll()` method is called.
 
-The Redis release operation validates the lease and its owner, then performs the following actions atomically:
+The coordinator returns a boolean result. A false result means the release was not confirmed; an infrastructure exception may also be thrown.
 
-1. Read the lease's remaining capacity.
-2. Delete the lease record.
-3. Remove the lease from the expiration registry.
-4. Return the unused capacity to the global pool, if the global capacity key exists.
+## 8. Expiration and recovery
 
-The operation returns a result indicating whether the lease was released.
+A lease is expired when the current time is at or after its expiry timestamp.
 
-### Release triggers
+Both in-memory and Redis coordinators support expired-lease recovery. In the Redis implementation, expiry timestamps are maintained in a sorted-set registry. The recovery script finds expired entries, returns their unused capacity to the global pool when that pool key exists, deletes the lease records, and removes the registry entries.
 
-The current allocator releases leases in three main situations:
-
-- An active but incompatible lease is successfully released before replacement.
-- Consumption fails.
-- Consumption succeeds but exhausts the lease.
-
-The allocator also releases locally tracked leases during graceful shutdown.
-
-## 8. Lease expiration and reclamation
-
-A lease is expired when the current time is equal to or later than its `expiresAt` timestamp.
-
-The Redis coordinator maintains an expiration registry using a sorted set. Lease expiration timestamps are used as sorted-set scores.
-
-During a later lease acquisition, the Redis acquisition script:
-
-1. Finds lease entries whose expiration timestamps are at or before the acquisition time.
-2. Reads their remaining capacity.
-3. Returns unused capacity to the global pool.
-4. Deletes the expired lease records.
-5. Removes the expired entries from the registry.
-6. Continues with the new acquisition request.
-
-This allows unused capacity from expired leases to become available again.
-
-**Important:** The inspected implementation performs this reclamation as part of a subsequent lease-acquisition operation. It does not use a dedicated background expiration worker.
-
-Consequently, expired lease records may remain in Redis until another acquisition triggers reclamation.
-
-## 9. Graceful shutdown
-
-The application includes a `CapacityAllocatorShutdownHandler` that listens for Spring's `ContextClosedEvent`.
-
-When the application context closes, the handler calls:
+Recovery is exposed explicitly through:
 
 ```java
-capacityAllocator.releaseAll();
+int recoverExpiredLeases(GlobalCapacityKey capacityKey);
 ```
 
-The allocator performs the following steps:
+The Redis acquisition script also reclaims expired entries during a later acquisition. The implementation does not depend on a dedicated background expiry worker. If no acquisition or explicit recovery operation runs, expired records can remain until recovery is triggered.
 
-1. Acquires the lifecycle lock.
-2. Returns immediately if shutdown has already started.
-3. Marks itself as shutting down.
-4. Retrieves locally tracked leases.
-5. Processes leases owned by the current gateway node.
-6. Attempts to release each lease through the coordinator.
-7. Removes a lease from the local store when release succeeds.
-8. Collects runtime failures and throws an aggregated exception if any releases fail.
+## 9. Local tracking and process restarts
 
-The allocator also rejects new allocations during shutdown and throws an `IllegalStateException` if consumption is attempted after shutdown has started.
+`InMemoryLeaseStore` uses a `ConcurrentHashMap` keyed by `QuotaKey`. It tracks leases known to the current allocator instance.
 
-```mermaid
-sequenceDiagram
-    participant S as Spring Application Context
-    participant H as CapacityAllocatorShutdownHandler
-    participant A as InMemoryCapacityAllocator
-    participant L as InMemoryLeaseStore
-    participant C as LeaseCoordinator
-    participant R as Redis
+With Redis coordination, a process restart clears this local map but does not automatically delete the corresponding Redis lease. The distributed lease remains subject to its expiry and recovery behavior. Unused capacity can therefore remain reserved until the lease expires and is reclaimed, unless the application has released it before shutdown.
 
-    S->>H: ContextClosedEvent
-    H->>A: releaseAll()
-    A->>A: Acquire lifecycle lock
-    A->>A: Set shuttingDown = true
-    A->>L: findAll()
-    L-->>A: Locally tracked leases
+The in-memory coordinator is different: its global capacity and active leases are also process-local and disappear when the process stops. It does not coordinate capacity across replicas.
 
-    loop Each lease owned by this node
-        A->>C: releaseLease(lease)
-        C->>R: Execute atomic release script
-        R-->>C: Release result
-        C-->>A: Released / not released
-        opt Release succeeded
-            A->>L: remove(quotaKey)
-        end
-    end
+## 10. Shutdown and explicit cleanup
 
-    A-->>H: Completion or aggregated failure
-    H-->>S: Log shutdown result
-```
+`CapacityAllocator.releaseAll()` is the allocator's cleanup operation. It:
 
-The shutdown handler catches runtime exceptions and logs a failure rather than propagating them further through the event listener.
+1. Acquires the allocator lifecycle lock.
+2. Marks the allocator as shutting down.
+3. Iterates over locally tracked leases owned by the configured node.
+4. Attempts to release each lease through the coordinator.
+5. Removes local entries only when release succeeds.
+6. Collects runtime failures and throws an aggregated `IllegalStateException` if any releases fail.
 
-### Shutdown failure behavior
+After shutdown begins, new allocations return empty and consumption attempts throw an `IllegalStateException`.
 
-If a release operation fails:
+**Integration note:** The core allocator exposes `releaseAll()`, but the v2 starter auto-configuration does not itself guarantee that a Spring shutdown listener invokes it. If graceful release on application shutdown is required, the consuming application should arrange to call `releaseAll()` as part of its lifecycle. Lease expiry and recovery remain important safeguards when a process terminates unexpectedly.
 
-- The allocator records the exception.
-- It continues attempting to release the remaining leases.
-- It aggregates failures into an `IllegalStateException`.
-- The shutdown handler logs the aggregated failure.
+## 11. Concurrency and ownership
 
-A failed release is not treated as a successful release. The distributed lease may remain until it expires and is reclaimed by a subsequent acquisition.
-
-## 10. Concurrency and ownership safeguards
-
-The implementation uses multiple safeguards to protect lease operations.
-
-| Safeguard | Purpose |
+| Safeguard | Scope and purpose |
 |---|---|
-| `lifecycleLock` | Serializes allocator lifecycle operations |
+| Allocator lifecycle lock | Serializes allocation, consumption, and shutdown within one allocator instance |
 | `ConcurrentHashMap` | Supports concurrent access to local lease tracking |
-| Redis Lua scripts | Makes distributed lease operations atomic |
-| Node ownership validation | Prevents another node from consuming or renewing a lease it does not own |
-| Lease expiration | Limits how long an allocation remains valid |
-| Idempotent shutdown guard | Prevents repeated shutdown processing |
+| Redis Lua scripts | Makes individual distributed lease mutations atomic in Redis |
+| Node ownership checks | Prevents a different node from consuming, renewing, or releasing a lease as its owner |
+| Lease expiry | Bounds the lifetime of a reservation |
 
-The local lock protects one allocator instance. It does not coordinate different gateway processes. Cross-node coordination is provided by Redis.
+The allocator lock is local to one process. Cross-instance coordination comes from the shared Redis implementation, not from the local lock or lease store.
 
-## 11. Lease lifecycle versus distributed token bucket
+## 12. Lease allocation versus distributed token bucket
 
-Not every traffic decision follows the lease lifecycle described above.
+Not every traffic-control request uses a `QuotaLease`.
 
-The `TrafficDecisionEngine` has a direct distributed token-bucket path. For token-bucket policies, it can invoke `DistributedTokenBucket.tryConsume()` directly, which is implemented by `RedisLeaseCoordinator` using a Redis Lua script.
+The distributed token-bucket path uses the `DistributedTokenBucket` abstraction, implemented by `RedisLeaseCoordinator` in the Redis module. It consumes tokens directly through a Redis Lua script and does not allocate a `QuotaLease` for each token-bucket request.
 
-That path does not allocate a `QuotaLease` for every gateway before consuming a token.
+The lease lifecycle in this guide describes the capacity-allocation path. The distributed token-bucket path is described in [Distributed Coordination](distributed-coordination.md).
 
-The lease lifecycle described in this document applies to the capacity-allocation path. The direct distributed token-bucket path is covered in the distributed coordination documentation.
-
-## 12. Related documentation
+## Related documentation
 
 - [Architecture Overview](overview.md)
 - [Architecture Components](components.md)
 - [Distributed Coordination](distributed-coordination.md)
 - [Failure Handling](failure-handling.md)
-- [Graceful Shutdown](../operations/graceful-shutdown.md)
-- [Redis Operations](../operations/redis-operations.md)
+- [Getting Started: Configuration](../getting-started/configuration.md)

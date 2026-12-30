@@ -1,5 +1,7 @@
 # Functional Requirements
 
+> **Historical design document:** This page records the original product requirements or proposed architecture. It describes design intent and may include gateway-centric concepts, planned capabilities, or interfaces that are not implemented in the v2.0.0 library. For the current implementation and supported integration model, use the [v2 Architecture Overview](../architecture/overview.md) and [API Reference](../reference/api.md).
+
 ## 1. Purpose
 
 This document defines the functional requirements for the Distributed Traffic Control Platform.

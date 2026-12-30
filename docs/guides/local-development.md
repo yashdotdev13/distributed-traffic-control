@@ -1,471 +1,96 @@
-# Local Development
+# Local Development Guide
 
-This guide explains how to set up Distributed Traffic Control for local development, run the application, execute automated tests, and inspect its observability components.
+This guide covers building, testing, and running the v2.0.0 library and its Spring Boot consumer example.
 
-The project uses Java 21, Spring Boot, Maven, Redis, and Docker Compose.
+Version 2.0.0 is a library integration model. The older multi-gateway Docker Compose workflow is not the standard way to develop or consume the v2 library.
 
 ## 1. Prerequisites
 
-Install the following tools before starting:
+Install:
 
-| Tool | Purpose |
-|---|---|
-| Java 21 (JDK) | Compile and run the application |
-| Git | Clone and manage the repository |
-| Docker Desktop | Run Redis and supporting services |
-| Docker Compose V2 | Start the distributed local environment |
-| IDE | IntelliJ IDEA, Eclipse, or VS Code with Java support |
+- JDK 21
+- Git
+- Docker Desktop (required for Redis and Testcontainers-based integration tests)
+- Maven wrapper included in the repository
 
-Verify the installations:
+Verify Java:
 
 ```powershell
 java -version
-git --version
-docker --version
-docker compose version
 ```
 
-The project includes a Maven Wrapper, so a separate Maven installation is not required.
+## 2. Build the project
 
-## 2. Clone the repository
+From the repository root, run:
 
 ```powershell
-git clone https://github.com/yashdotdev13/distributed-traffic-control.git
-
-cd distributed-traffic-control
+.\mvnw.cmd clean install
 ```
 
-Verify the repository structure:
+This builds the Maven reactor and installs the project artifacts into the local Maven repository so the example consumer can resolve them.
+
+To run verification without installing:
 
 ```powershell
-Get-ChildItem
+.\mvnw.cmd clean verify
 ```
 
-Important project directories include:
+## 3. Run tests
 
-```text
-distributed-traffic-control/
-├── .github/
-├── .mvn/
-├── docs/
-├── monitoring/
-├── scripts/
-├── src/
-│   ├── main/
-│   └── test/
-├── .env.example
-├── Dockerfile
-├── docker-compose.yml
-├── mvnw
-└── pom.xml
-```
-
-## 3. Configure the local environment
-
-The project provides `.env.example` with environment variables used by Docker Compose.
-
-Create your local environment file:
+Run the complete test suite:
 
 ```powershell
-Copy-Item .env.example .env
+.\mvnw.cmd test
 ```
 
-The default resource limits include:
+Some Redis integration tests use Testcontainers and therefore require Docker to be available.
 
-```dotenv
-GATEWAY_CPUS=1.0
-GATEWAY_MEMORY=512M
-REDIS_MEMORY=256M
-```
-
-You can adjust these values according to your development machine.
-
-Do not commit local secrets or machine-specific configuration.
-
-For application-level properties such as Redis host, gateway node ID, lease duration, and capacity, see [Configuration](../getting-started/configuration.md).
-
-## 4. Run the automated test suite
-
-The project uses Maven, JUnit, and Testcontainers.
-
-Run the complete verification lifecycle:
-
-**Windows PowerShell**
+When investigating a module, run its tests through the Maven reactor with the required dependencies:
 
 ```powershell
-.\mvnw.cmd -B verify
+.\mvnw.cmd -pl distributed-traffic-control-core -am test
 ```
 
-**Linux/macOS**
+Replace the module name with the module being investigated.
 
-```bash
-./mvnw -B verify
-```
+## 4. Run the consumer example
 
-The `verify` lifecycle executes the configured Maven build and test phases.
+The in-process integration example is located at:
 
-Docker must be available for tests that use Testcontainers.
+`examples/spring-boot-autoconfiguration-consumer`
 
-### Useful Maven commands
-
-Compile the application:
+Build and install the library modules first. Then start Redis if using the Redis starter:
 
 ```powershell
-.\mvnw.cmd -B compile
+docker run --name traffic-control-redis -p 6379:6379 -d redis:7
 ```
 
-Run tests:
-
-```powershell
-.\mvnw.cmd -B test
-```
-
-Package the application:
-
-```powershell
-.\mvnw.cmd -B package
-```
-
-Run the complete verification lifecycle:
-
-```powershell
-.\mvnw.cmd -B verify
-```
-
-Clean generated build output:
-
-```powershell
-.\mvnw.cmd clean
-```
-
-Test reports are generated under:
-
-```text
-target/surefire-reports/
-target/failsafe-reports/
-```
-
-The exact report directory depends on the Maven test plugin and execution phase.
-
-## 5. Start the local infrastructure
-
-Redis is required for distributed coordination. Jaeger, Prometheus, and Grafana provide local observability.
-
-Start the dependencies:
-
-```powershell
-docker compose up -d redis jaeger
-```
-
-Check their status:
-
-```powershell
-docker compose ps
-```
-
-Redis exposes port `6379` to the host. Jaeger exposes its UI on port `16686` and OTLP ports `4317` and `4318`.
-
-### Verify Redis
-
-```powershell
-docker compose exec redis redis-cli ping
-```
-
-Expected response:
-
-```text
-PONG
-```
-
-## 6. Run the Spring Boot application locally
-
-Once Redis is running, start the application using the Maven Wrapper:
+Run the consumer example from its directory:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-The default application port is `8081`.
+If the example is configured to use Redis, ensure its Spring Boot Redis connection points to the Redis instance you started. See the example README for its current port, request format, and endpoint details.
 
-The default local configuration connects to:
+## 5. Local versus Redis-backed development
 
-```text
-Redis host: localhost
-Redis port: 6379
-Node ID:    local-node
-```
+Use the base starter to exercise local in-memory implementations. This is useful for single-process development and tests.
 
-The application also uses the configured OTLP endpoint for trace export. If Jaeger is running through Docker Compose, the default local endpoint is available at:
+Use the Redis starter when testing shared policy storage or distributed lease coordination across application instances. Configure a unique `allocation.node-id` for each participating instance and point all instances at the same Redis service.
 
-```text
-http://localhost:4318/v1/traces
-```
+Do not assume local in-memory state is shared between application processes.
 
-Check application health:
+## 6. Useful development checks
 
-```powershell
-Invoke-RestMethod http://localhost:8081/actuator/health
-```
+Before opening a pull request:
 
-Stop the application using `Ctrl+C`.
+1. Run the relevant module tests.
+2. Run `.\mvnw.cmd clean verify` from the repository root.
+3. Check formatting and static-analysis failures reported by the build.
+4. Verify that documentation and example configuration match the actual v2 starter behavior.
 
-## 7. Run the distributed Docker Compose environment
-
-For multi-gateway development, use the complete Compose environment.
-
-Build the application image:
-
-```powershell
-docker compose build
-```
-
-Start all services:
-
-```powershell
-docker compose up -d
-```
-
-Inspect running services:
-
-```powershell
-docker compose ps
-```
-
-The local environment includes:
-
-| Service | Host port | Purpose |
-|---|---:|---|
-| Gateway 1 | `8081` | Traffic evaluation |
-| Gateway 2 | `8082` | Traffic evaluation |
-| Gateway 3 | `8083` | Traffic evaluation |
-| Redis | `6379` | Distributed coordination |
-| Jaeger | `16686` | Distributed tracing UI |
-| Prometheus | `9090` | Metrics collection |
-| Grafana | `3000` | Metrics dashboards |
-
-Each gateway receives a distinct node ID while sharing the same Redis instance.
-
-Check gateway health:
-
-```powershell
-$ports = 8081, 8082, 8083
-
-foreach ($port in $ports) {
-    Write-Output "`nGateway on port $port"
-    Invoke-RestMethod "http://localhost:$port/actuator/health"
-}
-```
-
-For request examples and the smoke-test script, see [Quick Start](../getting-started/quick-start.md).
-
-## 8. Inspect application logs
-
-View logs for all Compose services:
-
-```powershell
-docker compose logs
-```
-
-Follow gateway logs:
-
-```powershell
-docker compose logs -f gateway-1
-```
-
-Inspect a specific gateway:
-
-```powershell
-docker compose logs --since=5m gateway-2
-```
-
-Inspect Redis logs:
-
-```powershell
-docker compose logs redis
-```
-
-Inspect Jaeger logs:
-
-```powershell
-docker compose logs jaeger
-```
-
-These commands are useful when investigating startup failures, Redis connectivity, and distributed request behavior.
-
-## 9. Work with observability tools
-
-The local environment includes three observability components.
-
-### Prometheus
-
-Open:
-
-```text
-http://localhost:9090
-```
-
-The application exposes Prometheus metrics through:
-
-```text
-/actuator/prometheus
-```
-
-Important application metrics include:
-
-```text
-traffic_control_decision_duration_seconds
-traffic_control_decisions_total
-traffic_control_lease_allocations_total
-traffic_control_quota_exhausted_total
-```
-
-### Grafana
-
-Open:
-
-```text
-http://localhost:3000
-```
-
-Grafana provides dashboards for inspecting application metrics.
-
-### Jaeger
-
-Open:
-
-```text
-http://localhost:16686
-```
-
-Select the `distributed-traffic-control` service and inspect traces.
-
-To generate traces, send requests to the traffic evaluation endpoint:
-
-```text
-POST http://localhost:8081/api/v1/traffic/evaluate
-```
-
-See [Monitoring](monitoring.md) for instrumentation details and troubleshooting.
-
-## 10. Useful development workflows
-
-### Rebuild the application image
-
-After changing application code:
-
-```powershell
-docker compose build
-docker compose up -d --force-recreate
-```
-
-### Restart a gateway
-
-```powershell
-docker compose restart gateway-1
-```
-
-### Stop the local environment
-
-```powershell
-docker compose down
-```
-
-### Remove containers and volumes
-
-```powershell
-docker compose down -v
-```
-
-**Warning:** Removing volumes can delete persistent data associated with the Compose services. Use this command only when you intentionally want to reset the local environment.
-
-## 11. Troubleshooting
-
-### Redis connection refused
-
-Verify that Redis is running:
-
-```powershell
-docker compose ps redis
-```
-
-Check Redis connectivity:
-
-```powershell
-docker compose exec redis redis-cli ping
-```
-
-When running the application directly on the host, use `localhost` as the Redis host. When running inside Compose, use the service hostname `redis`.
-
-### Docker containers are unhealthy
-
-Inspect service status:
-
-```powershell
-docker compose ps
-```
-
-Inspect gateway logs:
-
-```powershell
-docker compose logs --tail=100 gateway-1
-```
-
-Inspect Redis logs:
-
-```powershell
-docker compose logs --tail=100 redis
-```
-
-### Port already in use
-
-Check whether a process is listening on a required port:
-
-```powershell
-Get-NetTCPConnection -LocalPort 8081 -State Listen
-```
-
-Replace the port number to inspect another service.
-
-Stop or reconfigure the conflicting process before starting the environment again.
-
-### Testcontainers cannot start
-
-Verify that Docker Desktop is running:
-
-```powershell
-docker info
-```
-
-Then retry:
-
-```powershell
-.\mvnw.cmd -B verify
-```
-
-### Jaeger displays no traces
-
-Check that:
-
-1. The Jaeger container is running.
-2. The gateway has the correct OTLP endpoint.
-3. The request reaches an instrumented application operation.
-4. The Jaeger UI is displaying the `distributed-traffic-control` service.
-
-For additional guidance, see [Troubleshooting](troubleshooting.md).
-
-## 12. Development recommendations
-
-When working on the project:
-
-- Run the relevant tests before committing changes.
-- Run `.\mvnw.cmd -B verify` before submitting a pull request.
-- Keep gateway node IDs unique in distributed deployments.
-- Use Redis-backed integration tests for distributed coordination behavior.
-- Avoid adding high-cardinality or sensitive identifiers to trace attributes.
-- Update documentation when changing public APIs, configuration, or architecture.
-- Keep generated build output and local environment files out of Git.
-
-## 13. Related documentation
+## 7. Related documentation
 
 - [Installation](../getting-started/installation.md)
 - [Quick Start](../getting-started/quick-start.md)
