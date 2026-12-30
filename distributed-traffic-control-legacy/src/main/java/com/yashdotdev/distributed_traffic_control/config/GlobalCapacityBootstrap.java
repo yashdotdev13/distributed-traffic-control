@@ -2,6 +2,7 @@ package com.yashdotdev.distributed_traffic_control.config;
 
 import com.yashdotdev.distributed_traffic_control.lease.GlobalCapacityKey;
 import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
+import com.yashdotdev.distributed_traffic_control.policy.PolicyStore;
 import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,11 +17,13 @@ public class GlobalCapacityBootstrap implements ApplicationRunner {
     private static final String DEFAULT_RESOURCE = "/api/orders";
 
     private final LeaseCoordinator leaseCoordinator;
+    private final PolicyStore policyStore;
     private final TrafficPolicy defaultTrafficPolicy;
     private final int maxAttempts;
     private final long retryDelayMs;
 
-    public GlobalCapacityBootstrap(LeaseCoordinator leaseCoordinator, TrafficPolicy defaultTrafficPolicy,
+    public GlobalCapacityBootstrap(LeaseCoordinator leaseCoordinator, PolicyStore policyStore,
+                                   TrafficPolicy defaultTrafficPolicy,
                                    @Value("${allocation.bootstrap.max-attempts:5}") int maxAttempts, @Value("${allocation.bootstrap.retry-delay-ms:1000}") long retryDelayMs) {
 
         if (maxAttempts < 1) {
@@ -30,6 +33,7 @@ public class GlobalCapacityBootstrap implements ApplicationRunner {
             throw new IllegalArgumentException("allocation.bootstrap.retry-delay-ms must not be negative");
         }
         this.leaseCoordinator = leaseCoordinator;
+        this.policyStore = policyStore;
         this.defaultTrafficPolicy = defaultTrafficPolicy;
         this.maxAttempts = maxAttempts;
         this.retryDelayMs = retryDelayMs;
@@ -41,6 +45,7 @@ public class GlobalCapacityBootstrap implements ApplicationRunner {
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
+                policyStore.initializeDefaultPolicy(defaultTrafficPolicy);
                 leaseCoordinator.registerCapacity(capacityKey, defaultTrafficPolicy.getCapacity());
 
                 logger.info("Registered global capacity for {} on attempt {}", DEFAULT_RESOURCE, attempt);
