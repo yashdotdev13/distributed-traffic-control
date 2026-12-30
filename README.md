@@ -1,18 +1,15 @@
- <div align="center">
+<div align="center">
 
-# ⚡ Distributed Traffic Control
+# Distributed Traffic Control
 
-### Globally coordinated traffic control for distributed systems
+### A reusable traffic-control library for Spring Boot applications
 
-<p align="center">
-  <strong>
-    A distributed traffic-control platform built with Java 21 and Spring Boot,
-    using Redis-backed leases, atomic coordination, and bounded capacity allocation
-    to enforce shared global limits across multiple application instances.
-  </strong>
+<p>
+  Add traffic policies to an existing application and evaluate requests through a simple Java API.
+  Choose local in-memory coordination for a single instance or Redis-backed coordination across instances.
 </p>
 
-<p align="center">
+<p>
   <a href="https://github.com/yashdotdev13/distributed-traffic-control/actions/workflows/ci.yml">
     <img src="https://github.com/yashdotdev13/distributed-traffic-control/actions/workflows/ci.yml/badge.svg" alt="CI">
   </a>
@@ -22,39 +19,16 @@
   <a href="https://github.com/yashdotdev13/distributed-traffic-control/issues">
     <img src="https://img.shields.io/github/issues/yashdotdev13/distributed-traffic-control?style=flat-square&logo=github&label=Open%20Issues" alt="Open Issues">
   </a>
-  <a href="https://github.com/yashdotdev13/distributed-traffic-control/commits/main">
-    <img src="https://img.shields.io/github/last-commit/yashdotdev13/distributed-traffic-control?style=flat-square&logo=git&label=Last%20Commit" alt="Last Commit">
-  </a>
 </p>
 
-<p align="center">
+<p>
   <img src="https://img.shields.io/badge/Java-21-orange?style=flat-square&logo=openjdk&logoColor=white" alt="Java 21">
   <img src="https://img.shields.io/badge/Spring%20Boot-4.1.1-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot">
   <img src="https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis&logoColor=white" alt="Redis">
-  <img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
-  <img src="https://img.shields.io/badge/AWS-ECR%20%7C%20EC2%20%7C%20ALB%20%7C%20ElastiCache-232F3E?style=flat-square&logo=amazonaws&logoColor=white" alt="AWS">
+  <img src="https://img.shields.io/badge/License-Apache%202.0-blue?style=flat-square" alt="Apache 2.0">
 </p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Prometheus-E6522C?style=flat-square&logo=prometheus&logoColor=white" alt="Prometheus">
-  <img src="https://img.shields.io/badge/Grafana-F46800?style=flat-square&logo=grafana&logoColor=white" alt="Grafana">
-  <img src="https://img.shields.io/badge/Testcontainers-2496ED?style=flat-square&logo=testcontainers&logoColor=white" alt="Testcontainers">
-  <img src="https://img.shields.io/badge/k6-7D64FF?style=flat-square&logo=k6&logoColor=white" alt="k6">
-</p>
-
-<p align="center">
-  <a href="#-overview">Overview</a>
-  ·
-  <a href="#-architecture">Architecture</a>
-  ·
-  <a href="#-features">Features</a>
-  ·
-  <a href="#-quick-start">Quick Start</a>
-  ·
-  <a href="#-documentation">Documentation</a>
-  ·
-  <a href="#-validation">Validation</a>
-</p>
+[Getting Started](#getting-started) · [Modules](#modules) · [How It Works](#how-it-works) · [Documentation](#documentation) · [Contributing](#contributing)
 
 </div>
 
@@ -62,484 +36,220 @@
 
 ## Overview
 
-**Globally coordinated traffic control for distributed systems.**
+Distributed Traffic Control is a modular Java library that helps applications enforce traffic policies across one or more application instances.
 
-Distributed Traffic Control is an open-source, Redis-backed traffic-control system that enables multiple application instances to enforce shared traffic limits through distributed coordination.
+A per-instance in-memory counter cannot, by itself, enforce a shared global limit. If several instances each accept traffic independently, their combined accepted traffic can exceed the intended limit.
 
-When an application runs across multiple instances, enforcing a global request limit becomes more complicated. Each instance has its own memory and local counters. Without coordination, independently enforced limits can exceed the intended global capacity.
+This project provides a reusable traffic-control core and Spring Boot integration. An application creates a `TrafficRequest`, passes it to `TrafficControlService`, and receives a `TrafficDecision`. The application remains responsible for enforcing that decision—for example, by allowing or rejecting an incoming HTTP request.
 
-Distributed Traffic Control addresses this problem by providing a centralized traffic-decision service backed by Redis. Multiple application instances can request traffic decisions against shared policies and coordinated capacity.
+**The project is a library, not a reverse proxy or a standalone API gateway.** You integrate it into your existing application; you do not need to replace your application with this repository's example service.
 
-The system combines two coordination paths:
+## Why use it?
 
-1. **Lease-based capacity allocation** — gateways reserve portions of a shared global capacity pool and consume their allocated capacity.
-2. **Distributed token bucket** — gateways atomically consume tokens from a shared Redis bucket.
+- **Integrate into an existing Spring Boot application:** use a starter and inject `TrafficControlService`.
+- **Choose a coordination model:** use in-memory implementations locally or Redis-backed implementations for shared coordination.
+- **Use multiple traffic algorithms:** Token Bucket, Fixed Window, and Sliding Window.
+- **Define policies:** model capacity, refill rate, algorithm type, status, and optional window duration.
+- **Customize components:** Spring Boot auto-configuration backs off when an application supplies its own matching beans.
+- **Keep the application in control:** the library returns a decision; your application decides how to map it to its own HTTP or business behavior.
 
-## Why Distributed Traffic Control?
+## Getting Started
 
-Consider an application running three instances with a global limit of 1,000 requests.
+### Requirements
 
-If each instance independently allows 1,000 requests, the combined system could allow up to 3,000 requests instead of the intended global limit.
+- Java 21 or later
+- Spring Boot 4.1.1
+- Redis 7 or compatible Redis service when using the Redis starter
 
-Distributed Traffic Control coordinates these decisions through shared Redis state, helping participating instances enforce a common capacity boundary.
+### Choose a starter
 
-## Key Capabilities
-
-- **Distributed traffic decisions:** Coordinate traffic evaluation across multiple gateway instances.
-- **Redis-backed coordination:** Maintain shared capacity and policy state using Redis.
-- **Lease-based allocation:** Reserve portions of global capacity for individual gateway instances.
-- **Atomic operations:** Use Redis Lua scripts for critical distributed state transitions.
-- **Multiple algorithms:** Support Token Bucket, Fixed Window, and Sliding Window traffic-control algorithms.
-- **Policy management:** Create, retrieve, update, activate, and deactivate traffic policies.
-- **Observability:** Integrate Micrometer, Prometheus, Grafana, and OpenTelemetry tracing.
-- **Containerized environment:** Run multiple gateway instances and supporting infrastructure using Docker Compose.
-- **Lease lifecycle management:** Support lease acquisition, consumption, renewal, release, and expiration.
-- **Capacity reclamation:** Recover unused capacity from expired leases during subsequent acquisitions.
-- **Concurrency safeguards:** Protect local allocator lifecycle operations and distributed state transitions.
-- **Testing:** Include JUnit 5 and Testcontainers integration tests.
-- **Performance validation:** Include k6-based load testing and documented benchmark results.
-- **Deployment:** Provide Docker Compose and AWS deployment guidance.
-
-## Who Is It For?
-
-- **Backend developers** interested in enforcing shared traffic limits across distributed application instances.
-- **Spring Boot developers** exploring Redis-backed coordination and traffic-control integration.
-- **Students and learners** studying distributed systems, concurrency, atomic operations, and resource allocation.
-- **Open-source contributors** interested in backend infrastructure and distributed systems engineering.
-
----
-
-## 🏗️ Architecture
-
-The system separates local request evaluation from distributed capacity management.
-
-```mermaid
-flowchart TB
-    R[Incoming Traffic] --> G1[Gateway 1]
-    R --> G2[Gateway 2]
-    R --> G3[Gateway 3]
-
-    G1 --> E1[Traffic Decision Engine]
-    G2 --> E2[Traffic Decision Engine]
-    G3 --> E3[Traffic Decision Engine]
-
-    E1 --> L1[Local Quota Enforcement]
-    E2 --> L2[Local Quota Enforcement]
-    E3 --> L3[Local Quota Enforcement]
-
-    L1 --> C[Capacity Allocation]
-    L2 --> C
-    L3 --> C
-
-    C --> LC[Redis Lease Coordinator]
-    LC --> RDS[(Redis Global Capacity)]
-
-    E1 --> D1[Traffic Decision]
-    E2 --> D2[Traffic Decision]
-    E3 --> D3[Traffic Decision]
-```
-
-### Core concepts
-
-| Component | Responsibility |
+| Use case | Maven artifact |
 |---|---|
-| Traffic Subject | Identifies the entity generating traffic |
-| Traffic Policy | Defines the traffic-control rules |
-| Local Quota | Maintains fast, instance-local quota state |
-| Capacity Allocator | Requests additional capacity when needed |
-| Redis Lease Coordinator | Coordinates shared capacity across instances |
-| Redis | Stores global capacity and distributed lease state |
+| Local in-memory integration | `distributed-traffic-control-spring-boot-starter` |
+| Redis-backed integration | `distributed-traffic-control-spring-boot-starter-redis` |
+| Spring MVC application integration | `distributed-traffic-control-spring-boot-starter-web` |
 
-### Distributed coordination
+The Redis starter includes the base starter. The Web starter includes the base starter and Spring MVC.
 
-Redis Lua scripts are used to perform critical distributed state mutations atomically.
+> **Artifact availability:** version `2.0.0` is defined by this repository's Maven build. Public repository publication is not confirmed yet. Until the artifacts are published to a Maven repository available to your application, build and install the project locally before adding these coordinates as dependencies.
 
-Leases provide bounded capacity reservations to individual gateways. Unused capacity can be returned through release and expiration reclamation.
-
-For the complete design, see the [Architecture Documentation](docs/architecture/overview.md).
-
----
-
-## 🛠️ Technology Stack
-
-| Area | Technology |
-|---|---|
-| Language | Java 21 |
-| Framework | Spring Boot 4.1.1 |
-| Build Tool | Maven |
-| Distributed Coordination | Redis 7 |
-| Atomic Operations | Redis Lua |
-| Containerization | Docker / Docker Compose |
-| Metrics | Micrometer |
-| Monitoring | Prometheus |
-| Dashboards | Grafana |
-| Distributed Tracing | OpenTelemetry / Jaeger |
-| Testing | JUnit 5 / Testcontainers |
-| Load Testing | k6 |
-| Cloud Infrastructure | AWS EC2, ECR, ALB, ElastiCache, SSM |
-
----
-
-## Quick Start
-
-Get Distributed Traffic Control running locally using Docker Compose.
-
-### Prerequisites
-
-- Java 21
-- Docker Desktop or Docker Engine with Docker Compose V2
-- Git
-
-### 1. Clone the repository
+For local installation, clone the repository and run the Maven reactor from its root:
 
 ```bash
 git clone https://github.com/yashdotdev13/distributed-traffic-control.git
 cd distributed-traffic-control
+./mvnw clean install
 ```
 
-### 2. Verify the project
-
-**Windows PowerShell**
+On Windows PowerShell:
 
 ```powershell
-.\mvnw.cmd -B verify
+.mvnw.cmd clean install
 ```
 
-**Linux / macOS**
+Then add the starter you need to your Spring Boot application's `pom.xml`. For a Redis-backed application:
+
+```xml
+<dependency>
+    <groupId>com.yashdotdev</groupId>
+    <artifactId>distributed-traffic-control-spring-boot-starter-redis</artifactId>
+    <version>2.0.0</version>
+</dependency>
+```
+
+For an in-memory integration, use `distributed-traffic-control-spring-boot-starter` instead.
+
+### Configure Redis integration
+
+The Redis starter uses the Spring Boot Redis connection configuration. For a local Redis instance:
+
+```properties
+spring.data.redis.host=localhost
+spring.data.redis.port=6379
+
+allocation.node-id=orders-service-1
+allocation.lease-duration=30s
+allocation.lease-capacity=10
+
+traffic-control.redis.key-namespace=orders-service
+traffic-control.failure-handling.redis-strategy=FAIL_CLOSED
+```
+
+The `allocation` properties configure the node identity, lease duration, and lease capacity. The Redis namespace separates this library's keys from other applications sharing the Redis deployment. The Redis failure strategy defaults to `FAIL_CLOSED`.
+
+### Use the service
+
+Inject `TrafficControlService` into an application component and evaluate a request:
+
+```java
+TrafficRequest request = new TrafficRequest(
+        UUID.randomUUID().toString(),
+        new TrafficSubject("user-123", TrafficSubjectType.USER),
+        "/api/orders",
+        Instant.now()
+);
+
+TrafficDecision decision = trafficControlService.evaluate(request);
+
+if (decision.isAllowed()) {
+    // Continue application processing.
+} else {
+    // Apply the application's rejection behavior.
+}
+```
+
+The service evaluates a request against the configured policy provider and quota coordination components. Register policies through the `PolicyStore` API. See the [Quick Start](docs/getting-started/quick-start.md) for a complete Spring Boot example and policy setup.
+
+## Modules
+
+The v2 project is split into modules so applications can depend on the integration level they need.
+
+| Module | Responsibility |
+|---|---|
+| `distributed-traffic-control-core` | Framework-independent traffic models, policies, algorithms, and core contracts |
+| `distributed-traffic-control-redis` | Redis-backed coordination and policy storage |
+| `distributed-traffic-control-spring-boot-autoconfigure` | Default in-memory Spring Boot bean configuration and allocation properties |
+| `distributed-traffic-control-spring-boot-autoconfigure-redis` | Redis-specific Spring Boot auto-configuration and properties |
+| `distributed-traffic-control-spring-boot-starter` | Starter for the core Spring Boot integration |
+| `distributed-traffic-control-spring-boot-starter-redis` | Starter for Redis-backed Spring Boot integration |
+| `distributed-traffic-control-spring-boot-starter-web` | Starter that adds Spring MVC to the base integration |
+| `distributed-traffic-control-legacy` | Legacy application module retained in the repository |
+
+Choose the base starter for local in-memory coordination. Choose the Redis starter when multiple application instances need shared Redis-backed coordination. The Web starter adds Spring MVC; it does not turn the library into a reverse proxy.
+
+## How It Works
+
+At a high level, the application submits a request to the traffic-control service. The service resolves the applicable policy and delegates quota evaluation and capacity coordination to the configured components.
+
+```mermaid
+flowchart TD
+    A[Existing application] --> B[TrafficControlService]
+    B --> C[PolicyProvider]
+    B --> D[QuotaCoordinator]
+    D --> E[Traffic-control algorithm]
+    D --> F[CapacityAllocator]
+    F --> G{Coordination implementation}
+    G --> H[In-memory]
+    G --> I[Redis-backed]
+    B --> J[TrafficDecision]
+    J --> K[Application enforces decision]
+```
+
+Available policy algorithm types:
+
+- `TOKEN_BUCKET`
+- `FIXED_WINDOW`
+- `SLIDING_WINDOW`
+
+With the base starter, auto-configuration supplies in-memory implementations by default. With the Redis starter and a configured Redis connection, Redis-specific auto-configuration supplies Redis-backed coordination and policy storage.
+
+## Configuration Reference
+
+| Property | Default | Purpose |
+|---|---|---|
+| `allocation.node-id` | `local-node` | Identifier for the application node |
+| `allocation.lease-duration` | `30s` | Duration of an allocated lease |
+| `allocation.lease-capacity` | `10` | Capacity allocated per lease |
+| `traffic-control.redis.key-namespace` | `traffic-control` | Namespace used to build Redis keys |
+| `traffic-control.failure-handling.redis-strategy` | `FAIL_CLOSED` | Redis failure strategy |
+
+Redis-specific properties are relevant when using the Redis integration. See the [Configuration Guide](docs/getting-started/configuration.md) and [Configuration Reference](docs/reference/configuration-reference.md) for details.
+
+## Documentation
+
+Start with the integration guides:
+
+| Guide | Description |
+|---|---|
+| [Installation](docs/getting-started/installation.md) | Add the appropriate starter to an application |
+| [Quick Start](docs/getting-started/quick-start.md) | Configure policies and evaluate a request |
+| [Configuration](docs/getting-started/configuration.md) | Configure local and Redis-backed integration |
+
+Additional documentation:
+
+- [Architecture overview](docs/architecture/overview.md)
+- [Components](docs/architecture/components.md)
+- [Distributed coordination](docs/architecture/distributed-coordination.md)
+- [Lease lifecycle](docs/architecture/lease-lifecycle.md)
+- [Failure handling](docs/architecture/failure-handling.md)
+- [Redis operations](docs/operations/redis-operations.md)
+- [Troubleshooting](docs/guides/troubleshooting.md)
+- [API reference](docs/reference/api.md)
+- [Contributing guide](docs/contributing.md)
+
+The documentation website is available at [GitHub Pages](https://yashdotdev13.github.io/distributed-traffic-control/) when the documentation workflow has successfully published it.
+
+## Development and Validation
+
+Build and run the repository's Maven verification from the root:
 
 ```bash
 ./mvnw -B verify
 ```
 
-### 3. Build the Docker image
-
-```bash
-docker build -t distributed-traffic-control:latest .
-```
-
-### 4. Start the services
-
-```bash
-docker compose up -d
-docker compose ps
-```
-
-The environment starts:
-
-- Three Spring Boot gateway instances.
-- Redis for shared coordination.
-- Prometheus for metrics collection.
-- Grafana for dashboards.
-- Jaeger for distributed tracing.
-
-### 5. Verify the gateways
-
-```text
-http://localhost:8081/actuator/health
-http://localhost:8082/actuator/health
-http://localhost:8083/actuator/health
-```
-
-Each healthy gateway should report its application health status.
-
-### 6. Send your first traffic evaluation request
-
-The following example uses PowerShell:
+On Windows PowerShell:
 
 ```powershell
-$body = @{
-    requestId = "request-001"
-    subject = @{
-        subjectId = "user-123"
-        type = "USER"
-    }
-    resource = "/api/orders"
-    requestedAt = (Get-Date).ToUniversalTime().ToString("o")
-} | ConvertTo-Json -Depth 5
-
-Invoke-RestMethod `
-    -Uri "http://localhost:8081/api/v1/traffic/evaluate" `
-    -Method POST `
-    -ContentType "application/json" `
-    -Body $body
+.mvnw.cmd -B verify
 ```
 
-You can send the same request to ports `8082` and `8083` to evaluate traffic through different gateway instances.
+The repository includes unit and integration tests for core behavior and Redis-backed coordination. Redis integration tests require a reachable Redis service or the test infrastructure configured by the project.
 
-**Note:** `ALLOWED` and `REJECTED` are traffic-decision outcomes. A rejected decision can still be returned with HTTP 200 because the evaluation itself completed successfully.
+The repository also retains a legacy application, deployment material, and operational validation documentation. Those resources are useful for understanding the earlier application implementation, but the v2 integration path is the modular starter-based approach described above.
 
-### 7. Explore observability
+## Contributing
 
-| Component | URL |
-|---|---|
-| Gateway 1 | http://localhost:8081 |
-| Gateway 2 | http://localhost:8082 |
-| Gateway 3 | http://localhost:8083 |
-| Prometheus | http://localhost:9090 |
-| Grafana | http://localhost:3000 |
-| Jaeger | http://localhost:16686 |
-
-For detailed setup instructions, environment variables, configuration, and API examples, refer to the [Getting Started Guide](docs/getting-started/installation.md).
-
-### 8. Stop the environment
-
-```bash
-docker compose down
-```
----
-
-## 🌐 API
-
-The primary traffic evaluation endpoint is:
-
-```http
-POST /api/v1/traffic/evaluate
-Content-Type: application/json
-```
-
-The endpoint evaluates an incoming request against the applicable traffic policy and returns a traffic-control decision.
-
-Possible decision statuses:
-
-```text
-ALLOWED
-REJECTED
-```
-
-A `REJECTED` traffic decision does not necessarily mean the HTTP request itself failed. The application can return a valid HTTP response containing a rejection decision.
-
-For request and response examples, policy endpoints, and API details, see the [API Reference](docs/reference/api.md).
-
----
-
-## 📊 Observability
-
-The application provides operational visibility through metrics and distributed tracing.
-
-| Component | Purpose |
-|---|---|
-| Micrometer | Application metrics and observations |
-| Prometheus | Metrics collection |
-| Grafana | Metrics dashboards |
-| OpenTelemetry | Distributed trace instrumentation |
-| Jaeger | Local trace visualization |
-
-Prometheus metrics are exposed through:
-
-```text
-/actuator/prometheus
-```
-
-The instrumentation covers traffic decisions, quota evaluation, and Redis-backed lease operations.
-
-Explore the detailed setup and monitoring instructions:
-
-- [Monitoring Guide](docs/guides/monitoring.md)
-- [Redis Operations](docs/operations/redis-operations.md)
-
----
-
-## ☁️ Deployment
-
-The project includes a multi-instance AWS deployment using:
-
-- Amazon ECR for container image storage.
-- Amazon EC2 for gateway instances.
-- Application Load Balancer for traffic distribution.
-- Amazon ElastiCache for Redis.
-- AWS Systems Manager for instance administration.
-
-The deployment has been exercised with gateway failure and recovery scenarios.
-
-> The current AWS environment is a validated reference deployment, not a claim that every production-hardening control is enabled.
-
-For deployment architecture, setup procedures, validation, and cleanup instructions, see the [AWS Deployment Guide](docs/guides/deployment.md).
-
----
-
-## 🧪 Testing & Validation
-
-The project uses multiple validation approaches:
-
-- Unit and application-level tests.
-- Redis integration tests using Testcontainers.
-- Concurrent lease allocation tests.
-- Multi-gateway runtime validation.
-- k6 performance benchmarks.
-- Controlled gateway failure and recovery tests.
-
-Detailed test coverage, benchmark methodology, measured results, and validation limitations are documented separately.
-
-**Read:** [Benchmark & Validation](docs/benchmarks/benchmark-and-validation.md)
-
----
-
-## 📚 Documentation
-
-The documentation is organized by topic so that architecture, implementation, deployment, and operational details remain easy to discover.
-
-### Getting Started
-
-| Document | Description |
-|---|---|
-| [Installation](docs/getting-started/installation.md) | Prerequisites, local setup, and service startup |
-| [Quick Start](docs/getting-started/quick-start.md) | Run the application and make your first traffic evaluation |
-| [Configuration](docs/getting-started/configuration.md) | Application configuration and environment variables |
-
-### Architecture
-
-| Document | Description |
-|---|---|
-| [Architecture Overview](docs/architecture/overview.md) | High-level architecture and system design |
-| [Components](docs/architecture/components.md) | Responsibilities and interactions of core components |
-| [Distributed Coordination](docs/architecture/distributed-coordination.md) | Redis-backed global coordination and atomic operations |
-| [Lease Lifecycle](docs/architecture/lease-lifecycle.md) | Lease acquisition, consumption, renewal, release, and expiration |
-| [Failure Handling](docs/architecture/failure-handling.md) | Failure scenarios and recovery behavior |
-
-### Guides
-
-| Document | Description |
-|---|---|
-| [Local Development](docs/guides/local-development.md) | Local development workflow |
-| [Deployment](docs/guides/deployment.md) | AWS deployment architecture and procedure |
-| [Monitoring](docs/guides/monitoring.md) | Metrics, tracing, Prometheus, Grafana, and Jaeger |
-| [Troubleshooting](docs/guides/troubleshooting.md) | Common issues and troubleshooting steps |
-
-### Operations
-
-| Document | Description |
-|---|---|
-| [Redis Operations](docs/operations/redis-operations.md) | Redis state, coordination, and operational considerations |
-| [Graceful Shutdown](docs/operations/graceful-shutdown.md) | Shutdown behavior and lease cleanup |
-| [Production Checklist](docs/operations/production-checklist.md) | Production deployment and hardening checklist |
-
-### Benchmarks
-
-| Document | Description |
-|---|---|
-| [Benchmark & Validation](docs/benchmarks/benchmark-and-validation.md) | Test results, k6 benchmarks, and distributed validation |
-
-### Reference
-
-| Document | Description |
-|---|---|
-| [API Reference](docs/reference/api.md) | HTTP endpoints and API contracts |
-| [Configuration Reference](docs/reference/configuration-reference.md) | Configuration properties and their defaults |
-
-### Project Design
-
-The original project planning and design documents are also maintained in the repository:
-
-- [Phase 1 — Product Requirements](docs/phase-1-product-requirements/)
-- [Phase 2 — System Design](docs/phase-2-system-design/)
-
-For the full documentation website, visit the project's **GitHub Pages documentation site** once deployment is configured.
-
----
-
-## 🧭 Design Principles
-
-- **Separate local and global state:** Keep the normal request path fast while coordinating shared capacity centrally.
-- **Atomic distributed mutations:** Protect shared Redis state from race conditions.
-- **Bounded capacity allocation:** Prevent a single gateway from reserving the entire global pool.
-- **Explicit lease ownership:** Track which gateway owns allocated capacity.
-- **Reclaim unused capacity:** Return released and expired reservations to the shared pool.
-- **Operational visibility:** Expose useful metrics and traces without high-cardinality identifiers.
-- **Validate distributed behavior:** Test concurrency, failure, recovery, and performance instead of relying on compilation alone.
-
----
-
-## 🗺️ Roadmap
-
-### Implemented
-
-- [x] Traffic subject and policy modeling
-- [x] Token Bucket algorithm
-- [x] Fixed Window algorithm
-- [x] Sliding Window algorithm
-- [x] Local quota enforcement
-- [x] Redis-backed global capacity coordination
-- [x] Atomic Redis Lua operations
-- [x] Lease acquisition, consumption, and renewal
-- [x] Lease release and expiration
-- [x] Expired-capacity reclamation
-- [x] Concurrent allocation protection
-- [x] REST traffic evaluation endpoint
-- [x] Docker Compose environment
-- [x] Prometheus metrics and Grafana monitoring
-- [x] OpenTelemetry instrumentation
-- [x] Automated CI
-- [x] k6 performance validation
-- [x] AWS multi-node deployment
-- [x] Gateway failure and recovery validation
-
-### Future enhancements
-
-- [ ] HTTPS/TLS and stronger ingress security
-- [ ] Authentication and authorization for management APIs
-- [ ] Centralized secrets management
-- [ ] Highly available Redis with automatic failover
-- [ ] CloudWatch alarms and centralized alerting
-- [ ] Infrastructure as Code
-- [ ] Adaptive capacity allocation
-- [ ] Expanded policy-management APIs
-- [ ] Persistent policy/configuration storage
-- [ ] Kubernetes deployment
-- [ ] Autoscaling and adaptive capacity management
-
----
-
-## 🤝 Contributing
-
-Contributions, suggestions, and issue reports are welcome.
-
-If you would like to contribute:
+Contributions, bug reports, and suggestions are welcome.
 
 1. Read the [Contributing Guide](docs/contributing.md).
-2. Check existing [issues](https://github.com/yashdotdev13/distributed-traffic-control/issues).
-3. Discuss substantial changes before starting implementation.
+2. Check the [open issues](https://github.com/yashdotdev13/distributed-traffic-control/issues).
+3. Open an issue to discuss substantial changes before implementation.
 4. Submit a pull request with a clear description and relevant tests.
 
----
+## Author
 
-## 👤 Author
+**Yash Chauhan** · [GitHub](https://github.com/yashdotdev13)
 
-**Yash Chauhan**
-
-[![GitHub](https://img.shields.io/badge/GitHub-yashdotdev13-181717?style=flat-square&logo=github&logoColor=white)](https://github.com/yashdotdev13)
-
----
-
-## Project Scope and Limitations
-
-Distributed Traffic Control is currently a traffic-decision service, not a reverse proxy or transparent API gateway. Applications must call its evaluation API and enforce the returned decision themselves.
-
-Current limitations:
-
-- Redis is required for distributed coordination.
-- The local Docker Compose environment uses a single Redis instance.
-- Redis high availability and automatic failover have not been validated.
-- Expired leases are reclaimed during subsequent allocation attempts; there is no background reclamation worker.
-- Automatic lease renewal scheduling is not implemented.
-- Multi-gateway throughput does not currently demonstrate linear scaling.
-
-See the [Failure Handling](docs/architecture/failure-handling.md) and [Benchmark and Validation](docs/benchmarks/benchmark-and-validation.md) documentation for details.
-
-## Roadmap
-
-| Version | Focus |
-|---|---|
-| v1.0.0 | Initial release |
-| v1.1.0 | Core correctness, concurrency, and performance hardening |
-| v1.2.0 | Algorithm hardening, extensibility, distributed concurrency, and validation |
-| v1.3.0 | Advanced hierarchical policies |
-| v1.4.0 | Resilience and distributed failure handling |
-| v1.5.0 | Dynamic policy management |
-| v1.6.0 | Spring Boot integration and developer experience |
-| v1.7.0 | Advanced observability |
-| v2.0.0 | Mature platform architecture and production scalability |
-
-See the [full documentation](https://yashdotdev13.github.io/distributed-traffic-control/) for architecture, setup, operations, and contribution guidance.
 ## License
 
 Distributed Traffic Control is licensed under the [Apache License 2.0](LICENSE).
