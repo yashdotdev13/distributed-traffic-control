@@ -114,6 +114,7 @@ public class RedisPolicyStore implements PolicyStore, PolicyProvider {
      * Initializes the default policy only if Redis does not already contain one.
      * Existing configuration is therefore preserved across application restarts.
      */
+    @Override
     public void initializeDefaultPolicy(TrafficPolicy policy) {
         Objects.requireNonNull(policy, "policy must not be null");
 
