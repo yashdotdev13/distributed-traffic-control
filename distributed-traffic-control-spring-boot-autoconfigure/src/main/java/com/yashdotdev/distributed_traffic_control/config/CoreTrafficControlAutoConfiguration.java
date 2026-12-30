@@ -2,9 +2,13 @@ package com.yashdotdev.distributed_traffic_control.config;
 
 import com.yashdotdev.distributed_traffic_control.allocation.*;
 import com.yashdotdev.distributed_traffic_control.lease.*;
+import com.yashdotdev.distributed_traffic_control.policy.InMemoryPolicyProvider;
+import com.yashdotdev.distributed_traffic_control.policy.PolicyProvider;
 import com.yashdotdev.distributed_traffic_control.policy.TrafficPolicyType;
 import com.yashdotdev.distributed_traffic_control.quota.InMemoryQuotaCoordinator;
 import com.yashdotdev.distributed_traffic_control.quota.QuotaCoordinator;
+import com.yashdotdev.distributed_traffic_control.traffic.DefaultTrafficControlService;
+import com.yashdotdev.distributed_traffic_control.traffic.TrafficControlService;
 import com.yashdotdev.distributed_traffic_control.traffic.algorithm.*;
 
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -105,6 +109,26 @@ public class CoreTrafficControlAutoConfiguration {
                 properties.getLeaseDuration(),
                 leaseStore,
                 clock
+        );
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(PolicyProvider.class)
+    public InMemoryPolicyProvider policyProvider() {
+        return new InMemoryPolicyProvider();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(TrafficControlService.class)
+    public TrafficControlService trafficControlService(
+            PolicyProvider policyProvider,
+            QuotaCoordinator quotaCoordinator,
+            CapacityAllocator capacityAllocator) {
+
+        return new DefaultTrafficControlService(
+                policyProvider,
+                quotaCoordinator,
+                capacityAllocator
         );
     }
 }
