@@ -1,15 +1,14 @@
 package com.yashdotdev.distributed_traffic_control.traffic;
 
-
-import lombok.RequiredArgsConstructor;
-
 import java.util.Objects;
 
-@RequiredArgsConstructor
-public class DefaultTrafficControlService implements TrafficControlService {
+public class LegacyTrafficControlService implements TrafficControlService {
 
     private final TrafficDecisionEngine trafficDecisionEngine;
 
+    public LegacyTrafficControlService(TrafficDecisionEngine trafficDecisionEngine) {
+        this.trafficDecisionEngine = Objects.requireNonNull(trafficDecisionEngine);
+    }
 
     @Override
     public TrafficDecision evaluate(TrafficRequest request) {
