@@ -173,7 +173,7 @@ class RedisKeyPropertiesValidationTest {
                 () -> builder.leaseRegistryKey(null));
 
         assertThrows(NullPointerException.class,
-                () -> builder.tokenBucketKey(null));
+                () -> builder.tokenBucketKey((GlobalCapacityKey) null));
 
         assertThrows(IllegalArgumentException.class,
                 () -> builder.leaseKey(null));
