@@ -91,7 +91,7 @@ Then add the starter you need to your Spring Boot application's `pom.xml`. For a
 
 ```xml
 <dependency>
-    <groupId>com.yashdotdev</groupId>
+    <groupId>io.github.yashdotdev13</groupId>
     <artifactId>distributed-traffic-control-spring-boot-starter-redis</artifactId>
     <version>2.0.0</version>
 </dependency>
