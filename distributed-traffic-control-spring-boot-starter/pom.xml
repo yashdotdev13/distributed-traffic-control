@@ -13,6 +13,7 @@
     </parent>
 
     <artifactId>distributed-traffic-control-spring-boot-starter</artifactId>
+    <name>Distributed Traffic Control - Spring Boot Starter</name>
 
     <dependencies>
         <dependency>

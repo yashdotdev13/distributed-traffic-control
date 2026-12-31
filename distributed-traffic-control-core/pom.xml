@@ -13,6 +13,7 @@
     </parent>
 
     <artifactId>distributed-traffic-control-core</artifactId>
+    <name>Distributed Traffic Control - Core</name>
 
     <dependencies>
         <dependency>
