@@ -1,5 +1,6 @@
 package com.yashdotdev.distributed_traffic_control.config;
 
+import com.yashdotdev.distributed_traffic_control.allocation.TrafficControlAlgorithmResolver;
 import com.yashdotdev.distributed_traffic_control.lease.RedisLeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.policy.PolicyChangeListener;
 import com.yashdotdev.distributed_traffic_control.policy.PolicyChangePublisher;
@@ -8,6 +9,8 @@ import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyChangePublis
 import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyChangeSubscriber;
 import com.yashdotdev.distributed_traffic_control.policy.RedisPolicyStore;
 
+import com.yashdotdev.distributed_traffic_control.quota.QuotaCoordinator;
+import com.yashdotdev.distributed_traffic_control.quota.RedisQuotaCoordinator;
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -52,6 +55,23 @@ public class RedisTrafficControlAutoConfiguration {
                 redisTemplate,
                 redisKeyBuilder,
                 clock,
+                observationRegistryProvider.getIfAvailable());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(QuotaCoordinator.class)
+    public QuotaCoordinator redisQuotaCoordinator(
+            StringRedisTemplate redisTemplate,
+            RedisKeyBuilder redisKeyBuilder,
+            Clock clock,
+            TrafficControlAlgorithmResolver algorithmResolver,
+            ObjectProvider<ObservationRegistry> observationRegistryProvider) {
+
+        return new RedisQuotaCoordinator(
+                redisTemplate,
+                redisKeyBuilder,
+                clock,
+                algorithmResolver,
                 observationRegistryProvider.getIfAvailable());
     }
 

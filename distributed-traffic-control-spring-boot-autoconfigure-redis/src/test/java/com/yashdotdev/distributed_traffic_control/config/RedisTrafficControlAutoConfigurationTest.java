@@ -5,6 +5,8 @@ import com.yashdotdev.distributed_traffic_control.lease.LeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.lease.RedisLeaseCoordinator;
 import com.yashdotdev.distributed_traffic_control.lease.TokenBucketCoordinator;
 
+import com.yashdotdev.distributed_traffic_control.quota.QuotaCoordinator;
+import com.yashdotdev.distributed_traffic_control.quota.RedisQuotaCoordinator;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -64,6 +66,30 @@ class RedisTrafficControlAutoConfigurationTest {
                     assertThat(context).hasNotFailed();
 
                     assertThat(context.getBean(RedisLeaseCoordinator.class))
+                            .isSameAs(customCoordinator);
+                });
+    }
+
+    @Test
+    void shouldRegisterRedisQuotaCoordinator() {
+        contextRunner.run(context -> {
+            assertThat(context).hasNotFailed();
+
+            assertThat(context.getBean(QuotaCoordinator.class))
+                    .isInstanceOf(RedisQuotaCoordinator.class);
+        });
+    }
+
+    @Test
+    void shouldAllowCustomQuotaCoordinator() {
+        QuotaCoordinator customCoordinator = mock(QuotaCoordinator.class);
+
+        contextRunner
+                .withBean(QuotaCoordinator.class, () -> customCoordinator)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+
+                    assertThat(context.getBean(QuotaCoordinator.class))
                             .isSameAs(customCoordinator);
                 });
     }

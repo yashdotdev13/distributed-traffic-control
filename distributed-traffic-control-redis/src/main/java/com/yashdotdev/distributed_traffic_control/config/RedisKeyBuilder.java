@@ -1,6 +1,7 @@
 package com.yashdotdev.distributed_traffic_control.config;
 
 import com.yashdotdev.distributed_traffic_control.lease.GlobalCapacityKey;
+import com.yashdotdev.distributed_traffic_control.quota.QuotaKey;
 import com.yashdotdev.distributed_traffic_control.traffic.TrafficSubject;
 
 import java.nio.charset.StandardCharsets;
@@ -77,6 +78,19 @@ public class RedisKeyBuilder {
                 + capacityKey.policyId()
                 + ":"
                 + capacityKey.resource();
+    }
+
+    public String tokenBucketKey(QuotaKey quotaKey) {
+        Objects.requireNonNull(quotaKey, "quotaKey must not be null");
+
+        return namespace + ":quota-token-bucket:"
+                + encode(quotaKey.getPolicyId())
+                + ":"
+                + encode(quotaKey.getSubject().getType().name())
+                + ":"
+                + encode(quotaKey.getSubject().getSubjectId())
+                + ":"
+                + encode(quotaKey.getResources());
     }
 
     public String globalPolicyKey() {
