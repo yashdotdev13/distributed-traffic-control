@@ -6,7 +6,7 @@ This guide covers common problems when building or integrating the v2.0.0 librar
 
 **Symptoms**
 
-- Maven reports that a `com.yashdotdev` artifact cannot be found.
+- Maven reports that an `io.github.yashdotdev13` artifact cannot be found.
 - The consumer application fails during dependency resolution.
 
 **Checks**
