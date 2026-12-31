@@ -54,7 +54,7 @@ Add the dependency for the starter you selected to your application's `pom.xml`.
 
 ```xml
 <dependency>
-    <groupId>com.yashdotdev</groupId>
+    <groupId>io.github.yashdotdev13</groupId>
     <artifactId>distributed-traffic-control-spring-boot-starter</artifactId>
     <version>2.0.0</version>
 </dependency>
@@ -64,7 +64,7 @@ Add the dependency for the starter you selected to your application's `pom.xml`.
 
 ```xml
 <dependency>
-    <groupId>com.yashdotdev</groupId>
+    <groupId>io.github.yashdotdev13</groupId>
     <artifactId>distributed-traffic-control-spring-boot-starter-redis</artifactId>
     <version>2.0.0</version>
 </dependency>
@@ -74,7 +74,7 @@ Add the dependency for the starter you selected to your application's `pom.xml`.
 
 ```xml
 <dependency>
-    <groupId>com.yashdotdev</groupId>
+    <groupId>io.github.yashdotdev13</groupId>
     <artifactId>distributed-traffic-control-spring-boot-starter-web</artifactId>
     <version>2.0.0</version>
 </dependency>

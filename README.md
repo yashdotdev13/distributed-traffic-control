@@ -84,14 +84,14 @@ cd distributed-traffic-control
 On Windows PowerShell:
 
 ```powershell
-.mvnw.cmd clean install
+.\mvnw.cmd clean install
 ```
 
 Then add the starter you need to your Spring Boot application's `pom.xml`. For a Redis-backed application:
 
 ```xml
 <dependency>
-    <groupId>com.yashdotdev</groupId>
+    <groupId>io.github.yashdotdev13</groupId>
     <artifactId>distributed-traffic-control-spring-boot-starter-redis</artifactId>
     <version>2.0.0</version>
 </dependency>

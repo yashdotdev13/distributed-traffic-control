@@ -53,7 +53,7 @@ Choose the dependency based on the integration you need:
 
 Use the Redis starter when shared Redis-backed state is required. Do not add multiple starters without checking their dependency composition; the Redis starter already builds on the base starter.
 
-The v2 artifacts use group ID `com.yashdotdev` and version `2.0.0`. Confirm that the artifacts are available in the Maven repository configured by your application. If they have not been published to a repository accessible to your build, build and install the project locally first:
+The v2 artifacts use group ID `io.github.yashdotdev13` and version `2.0.0`. Confirm that the artifacts are available in the Maven repository configured by your application. If they have not been published to a repository accessible to your build, build and install the project locally first:
 
 ```powershell
 .\mvnw.cmd clean install
