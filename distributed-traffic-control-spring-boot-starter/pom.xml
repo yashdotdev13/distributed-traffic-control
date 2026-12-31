@@ -6,7 +6,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>com.yashdotdev</groupId>
+        <groupId>io.github.yashdotdev13</groupId>
         <artifactId>distributed-traffic-control</artifactId>
         <version>2.0.0</version>
         <relativePath>../pom.xml</relativePath>
@@ -16,7 +16,7 @@
 
     <dependencies>
         <dependency>
-            <groupId>com.yashdotdev</groupId>
+            <groupId>io.github.yashdotdev13</groupId>
             <artifactId>distributed-traffic-control-spring-boot-autoconfigure</artifactId>
             <version>${project.version}</version>
         </dependency>

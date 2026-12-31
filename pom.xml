@@ -12,13 +12,41 @@
 		<relativePath/>
 	</parent>
 
-	<groupId>com.yashdotdev</groupId>
+	<groupId>io.github.yashdotdev13</groupId>
 	<artifactId>distributed-traffic-control</artifactId>
 	<version>2.0.0</version>
 	<packaging>pom</packaging>
 
 	<name>Distributed Traffic Control</name>
-	<description>Distributed traffic control library</description>
+	<description>A reusable distributed traffic-control library for Spring Boot applications, supporting in-memory and Redis-backed coordination.</description>
+	<url>https://github.com/yashdotdev13/distributed-traffic-control</url>
+
+	<licenses>
+		<license>
+			<name>Apache License, Version 2.0</name>
+			<url>https://www.apache.org/licenses/LICENSE-2.0</url>
+			<distribution>repo</distribution>
+		</license>
+	</licenses>
+
+	<developers>
+		<developer>
+			<id>yashdotdev13</id>
+			<name>Yash Chauhan</name>
+			<email>yashchauhan.gaya@gmail.com</email>
+			<url>https://github.com/yashdotdev13</url>
+			<roles>
+				<role>Project Owner</role>
+				<role>Developer</role>
+			</roles>
+		</developer>
+	</developers>
+
+	<scm>
+		<connection>scm:git:git://github.com/yashdotdev13/distributed-traffic-control.git</connection>
+		<developerConnection>scm:git:ssh://github.com/yashdotdev13/distributed-traffic-control.git</developerConnection>
+		<url>https://github.com/yashdotdev13/distributed-traffic-control</url>
+	</scm>
 
 	<properties>
 		<java.version>21</java.version>
@@ -53,6 +81,81 @@
 				</plugin>
 			</plugins>
 		</pluginManagement>
+
+		<plugins>
+			<!-- Generate source JAR -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-source-plugin</artifactId>
+				<version>3.3.1</version>
+				<executions>
+					<execution>
+						<id>attach-sources</id>
+						<goals>
+							<goal>jar-no-fork</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+
+			<!-- Generate Javadoc JAR -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-javadoc-plugin</artifactId>
+				<version>3.11.2</version>
+				<configuration>
+					<doclint>none</doclint>
+				</configuration>
+				<executions>
+					<execution>
+						<id>attach-javadocs</id>
+						<goals>
+							<goal>jar</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
 	</build>
+
+	<profiles>
+		<profile>
+			<id>release</id>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-gpg-plugin</artifactId>
+						<version>3.2.8</version>
+						<executions>
+							<execution>
+								<id>sign-artifacts</id>
+								<phase>verify</phase>
+								<goals>
+									<goal>sign</goal>
+								</goals>
+							</execution>
+						</executions>
+						<configuration>
+							<keyname>83DE2524AD583B54A09C61DC66036D865D9EDEE3</keyname>
+							<bestPractices>true</bestPractices>
+						</configuration>
+					</plugin>
+					<plugin>
+						<groupId>org.sonatype.central</groupId>
+						<artifactId>central-publishing-maven-plugin</artifactId>
+						<version>0.12.0</version>
+						<extensions>true</extensions>
+						<configuration>
+							<publishingServerId>central</publishingServerId>
+							<deploymentName>Distributed Traffic Control 2.0.0</deploymentName>
+							<autoPublish>false</autoPublish>
+							<waitUntil>validated</waitUntil>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
 
 </project>
