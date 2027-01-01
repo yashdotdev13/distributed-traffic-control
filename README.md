@@ -140,6 +140,23 @@ if (decision.isAllowed()) {
 
 The service evaluates a request against the configured policy provider and quota coordination components. Register policies through the `PolicyStore` API. See the [Quick Start](docs/getting-started/quick-start.md) for a complete Spring Boot example and policy setup.
 
+### Example Application
+
+Want to see the library integrated into a real Spring Boot application?
+
+Check out the **[Distributed Traffic Control Demo](https://github.com/yashdotdev13/distributed-traffic-control-demo)** — a minimal consumer application demonstrating how to integrate the library using the Spring Boot starter.
+
+The demo covers:
+
+- Adding the library dependency through Maven.
+- Injecting `TrafficControlService` using Spring Boot auto-configuration.
+- Registering a traffic policy.
+- Applying token-bucket rate limiting to an API.
+- Verifying request limits and user-level isolation.
+- Observing token refill over time.
+
+**Explore the complete implementation:** [distributed-traffic-control-demo](https://github.com/yashdotdev13/distributed-traffic-control-demo)
+
 ## Modules
 
 The v2 project is split into modules so applications can depend on the integration level they need.
